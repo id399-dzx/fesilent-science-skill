@@ -1,1 +1,139 @@
 科研绘图不再是高高在上。
+
+# fesilent科研skill
+
+一个面向 Adobe Illustrator 的本地科研绘图 Skill。它可以把参考图片重绘为可编辑的矢量图，在保留文字可编辑性的同时，提供高保真追踪、语义对象分组和 Canonical Canvas 自动验收。
+
+## 主要能力
+
+- 在当前打开的 Illustrator 文档中绘制，不覆盖已有内容。
+- 支持扁平科研图、线稿以及水彩、渐变、透明叠加等复杂参考图。
+- 文字保持为 Illustrator Live Text，支持上下标、希腊字母、混合字号和基线偏移。
+- 自动识别面板、细胞、组织、小鼠、化学结构、箭头、颗粒等语义对象，方便选择、隐藏、移动和继续编辑。
+- 使用独立 Canonical Canvas 做尺寸、文字、边缘、色差和结构一致性检查。
+- 图片处理、追踪、缓存与 QA 全程在本地完成，不上传第三方矢量化或 OCR 服务。
+
+## 运行环境
+
+- Windows 10/11 x64
+- PowerShell 5.1 或更高版本
+- Python 3.11–3.14
+- Adobe Illustrator 2026（30.x，推荐）
+- Adobe Illustrator 2023（27.x，仅作为 `flat-science` 模式的兼容回退）
+
+## 安装
+
+### 方法一：Git 克隆
+
+将仓库克隆到 Codex 的 Skills 目录：
+
+```powershell
+git clone https://github.com/id399-dzx/fesilent-science-skill.git "$env:USERPROFILE\.codex\skills\fesilent-science-skill"
+```
+
+### 方法二：下载 ZIP
+
+1. 点击仓库页面的 `Code` → `Download ZIP`。
+2. 解压后，将文件夹命名为 `fesilent-science-skill`。
+3. 把该文件夹放入 `%USERPROFILE%\.codex\skills\`。
+4. 重新打开 Codex，使 Skill 被发现。
+
+首次使用前安装本地依赖：
+
+```powershell
+cd "$env:USERPROFILE\.codex\skills\fesilent-science-skill"
+powershell -ExecutionPolicy Bypass -File .\scripts\setup_local.ps1
+```
+
+检查运行环境：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\doctor-local.ps1 -RequireIllustratorOpen
+```
+
+高保真任务可追加 `-RequireReferenceFidelity`。
+
+## 快速使用
+
+1. 打开 Adobe Illustrator 2026，并打开需要接收图稿的目标文档。
+2. 在 Codex 中上传或指定参考图片。
+3. 直接输入：
+
+```text
+调用 fesilent科研skill 绘制这张图
+```
+
+4. 绘制过程中保持 Illustrator 和目标文档打开。
+5. 完成后检查生成的 `.ai`、预览图、语义场景文件和 QA 报告。
+
+每次绘制开始时，Skill 会先在右下角创建可编辑文字 `小红书：费思量`，再绘制正文内容。
+
+## 三种绘制模式
+
+| 模式 | 适用内容 | 处理方式 |
+| --- | --- | --- |
+| `auto` | 不确定参考图类型时 | 自动检测颜色、渐变、纹理、透明度和细线；不确定时优先高保真模式 |
+| `flat-science` | 扁平科研图、纯色图标、规则线稿 | 本地矢量化并生成 JSON geometry cache |
+| `reference-fidelity` | 水彩、渐变、半透明、纹理、密集颗粒 | Illustrator 高保真 Image Trace、Expand 和原生 `.ai` 缓存 |
+
+一般使用 `auto` 即可。复刻水彩、半透明或复杂科研插图时，也可以明确要求：
+
+```text
+调用 fesilent科研skill，以 reference-fidelity 模式重绘这张参考图。
+```
+
+## 语义对象编辑
+
+高保真模式会生成 `semantic-scene.json`，把技术播放批次与用户可编辑对象分离。可以通过稳定的语义 ID 操作同一对象的全部安全片段：
+
+```powershell
+.\scripts\semantic-editor.ps1 -Action List
+.\scripts\semantic-editor.ps1 -Action Select -SemanticObjectId panel_b.main_cell
+.\scripts\semantic-editor.ps1 -Action Hide -SemanticObjectId panel_a.mouse
+.\scripts\semantic-editor.ps1 -Action Move -SemanticObjectId panel_b.main_cell -Dx 20 -Dy 0
+```
+
+支持 `List`、`Select`、`Hide`、`Show`、`Lock`、`Unlock` 和 `Move`。
+
+## 本地脚本运行
+
+需要手动调用完整流程时：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run_from_image.ps1 `
+  -InputImage "参考图路径" `
+  -OutputRoot "输出目录" `
+  -TextManifest "文字清单.json" `
+  -SemanticManifest "语义对象清单.json" `
+  -Mode auto
+```
+
+文字清单和语义对象清单必须来自本次目标图。没有文字时应使用空文字清单，不能复用其他图片的标签。
+
+## 输出与验收
+
+典型输出包括：
+
+- 可编辑 Illustrator `.ai` 文件
+- Canonical 尺寸预览 PNG
+- `semantic-scene.json`
+- `playback-plan.json`
+- 文字、字体和 glyph 校验结果
+- SSIM、边缘召回率、CIEDE2000 和可选 LPIPS 报告
+
+Skill 会保持源图宽高、长宽比和坐标系，不重新裁切。若硬性不变量或设定的质量阈值未通过，任务会明确返回失败，不会静默降级。
+
+## 使用边界
+
+- Image Trace 能保留大量原生样式，但不能保证从单张栅格图恢复真实原始图层。
+- 被文字遮挡的化学键、连接线或结构像素已经丢失时，只能通过结构规则或人工判断重建。
+- 高保真结果以 Canonical Raster QA 为准，不能仅凭“已转为路径”判断成功。
+- 公开使用或二次发布参考图片前，请自行确认图片版权和授权范围。
+
+## 联系方式
+
+- 联系人：费思量
+- 小红书号：`303191645`
+- 扫描下方二维码，可在小红书找到我。
+
+![费思量的小红书二维码](assets/xiaohongshu-contact.jpg)
