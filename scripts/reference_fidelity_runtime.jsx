@@ -373,6 +373,7 @@
   }
   function drawAttribution(targetDocument, layer, targetRoot) {
     var group = findNamed(targetRoot.groupItems, config.attributionGroupName);
+    if (!group) group = findNamed(targetDocument.groupItems, config.attributionGroupName);
     if (!group) {
       group = targetRoot.groupItems.add();
       group.name = config.attributionGroupName;
@@ -644,6 +645,11 @@
       render_node_count: source.index.render_node_count,
       completed_batch_count: played.playback.completed_batches.length,
       scale_to_target: played.map.scale,
+      placement: played.map,
+      target_root_name: config.targetRootName,
+      target_content_group_name: config.contentGroupName,
+      target_attribution_group_name: config.attributionGroupName,
+      target_document_name: targetDocument.name,
       target_document_color_space: String(targetDocument.documentColorSpace)
     };
     writeText(config.resultJson, jsonStringify(result));

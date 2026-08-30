@@ -16,6 +16,9 @@ jobs:
           cache-dependency-path: scripts/requirements.txt
       - run: python -m pip install -r scripts/requirements.txt
       - run: python -X utf8 scripts/self_test.py
+      - name: Run local doctor without Illustrator
+        shell: pwsh
+        run: .\scripts\doctor-local.ps1 -SkipIllustrator -Json
       - run: python -m compileall -q scripts
       - name: Parse PowerShell scripts
         shell: pwsh

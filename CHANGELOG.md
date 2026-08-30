@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0-local — 2026-08-31
+
+- Added opt-in hybrid overlay execution with exact exclusive-mask recomposition, transparent flat vectorization, explicit paint-order gates, locked target identity, transform equality checks, and combined-root canonical QA.
+- Added per-semantic-object difference localization with bounded move suggestions; corrections remain review-only and require rerendered QA.
+- Added atomic job states, hash-bound resume, and a SHA-256 artifact ledger linking the delivered AI to its QA render and report.
+- Added an opt-in Illustrator production canary for native path, live text, AI save, and PNG export.
+- Added tests for tamper detection, recovery, mixed routing, exact hybrid asset recomposition, transparent SVG output, and correction-plan safety.
+
 ## 2.2.0-local — 2026-08-30
 
 - Unified and validated text-manifest coordinate contracts.

@@ -33,7 +33,7 @@ def main() -> int:
     locked = json.loads((repository / "runtime-lock.json").read_text(encoding="utf-8-sig"))["pythonDependencies"]
     requirements = dict(line.strip().split("==", 1) for line in (scripts / "requirements.txt").read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#"))
     assert {name.casefold(): version for name, version in locked.items()} == {name.casefold(): version for name, version in requirements.items()}
-    for runtime_name in ("cell_lct_cached_runtime.jsx", "reference_fidelity_runtime.jsx", "semantic_editor.jsx"):
+    for runtime_name in ("cell_lct_cached_runtime.jsx", "reference_fidelity_runtime.jsx", "semantic_editor.jsx", "hybrid_qa_runtime.jsx"):
         assert "eval(" not in (scripts / runtime_name).read_text(encoding="utf-8"), f"unsafe eval remains in {runtime_name}"
     with tempfile.TemporaryDirectory(prefix='fesilent-science-skill-test-') as temporary:
         root = Path(temporary)
@@ -72,8 +72,11 @@ def main() -> int:
         cache = root / 'cache'
         canonical_root = root / 'canonical'
         mode_report = root / 'mode-report.json'
+        channel_plan = root / 'channel-plan.json'
         qa_report = root / 'qa-report.json'
         font_report = root / 'font-report.json'
+        job_state = root / 'job-state.json'
+        artifact_ledger = root / 'artifact-ledger.json'
 
         run([
             sys.executable, str(scripts / 'prepare_reference.py'), '--source', str(input_path),
@@ -83,6 +86,29 @@ def main() -> int:
             sys.executable, str(scripts / 'route_mode.py'), '--image', str(canonical_root / 'canonical.png'),
             '--mode', 'auto', '--report', str(mode_report),
         ])
+        run([
+            sys.executable, str(scripts / 'build_channel_plan.py'), '--image', str(canonical_root / 'canonical.png'),
+            '--mode-report', str(mode_report), '--text-manifest', str(canonical_root / 'text-manifest.json'),
+            '--output', str(channel_plan),
+        ])
+        run([sys.executable, str(scripts / 'job_contract.py'), 'init', '--state', str(job_state), '--ledger', str(artifact_ledger),
+             '--job-id', 'self-test-job', '--source', str(input_path), '--requested-mode', 'auto'])
+        run([sys.executable, str(scripts / 'job_contract.py'), 'advance', '--state', str(job_state), '--status', 'INPUT_PREPARED'])
+        run([sys.executable, str(scripts / 'job_contract.py'), 'record', '--ledger', str(artifact_ledger), '--role', 'canonical-image',
+             '--path', str(canonical_root / 'canonical.png'), '--producer', 'self-test'])
+        run([sys.executable, str(scripts / 'job_contract.py'), 'validate', '--ledger', str(artifact_ledger)])
+        run_failure([sys.executable, str(scripts / 'job_contract.py'), 'advance', '--state', str(job_state), '--status', 'TEXT_VALIDATED'],
+                    'non-adjacent phase transition')
+        tamper_target = root / 'tamper-check.txt'; tamper_target.write_text('original', encoding='utf-8')
+        run([sys.executable, str(scripts / 'job_contract.py'), 'record', '--ledger', str(artifact_ledger), '--role', 'tamper-check',
+             '--path', str(tamper_target), '--producer', 'self-test'])
+        tamper_target.write_text('changed', encoding='utf-8')
+        run_failure([sys.executable, str(scripts / 'job_contract.py'), 'validate', '--ledger', str(artifact_ledger)], 'sha256-mismatch')
+        run([sys.executable, str(scripts / 'job_contract.py'), 'record', '--ledger', str(artifact_ledger), '--role', 'tamper-check',
+             '--path', str(tamper_target), '--producer', 'self-test'])
+        run([sys.executable, str(scripts / 'job_contract.py'), 'validate', '--ledger', str(artifact_ledger)])
+        run([sys.executable, str(scripts / 'job_contract.py'), 'fail', '--state', str(job_state), '--reason', 'synthetic failure'])
+        run([sys.executable, str(scripts / 'job_contract.py'), 'resume', '--state', str(job_state)])
         run([
             sys.executable, str(scripts / 'qa_compare.py'), '--reference', str(canonical_root / 'canonical.png'),
             '--render', str(canonical_root / 'canonical.png'), '--report', str(qa_report),
@@ -145,6 +171,7 @@ def main() -> int:
         live_text = [atom for atom in geometry['atoms'] if atom.get('kind') == 'text' and atom.get('text', {}).get('contents') == 'Cell2']
         cleanup = json.loads((canonical_root / 'cleanup-report.json').read_text(encoding='utf-8-sig'))
         mode = json.loads(mode_report.read_text(encoding='utf-8-sig'))
+        whole_channel_plan = json.loads(channel_plan.read_text(encoding='utf-8-sig'))
         qa = json.loads(qa_report.read_text(encoding='utf-8-sig'))
         assert '<image' not in svg_text
         assert '<text' in svg_text
@@ -154,6 +181,11 @@ def main() -> int:
         assert live_text[0]['text']['runs'][1]['baselineShift'] == -3
         assert cleanup['outside_mask_pixel_invariant'] is True
         assert mode['selected_mode'] == 'flat-science'
+        assert whole_channel_plan['recommended_execution_mode'] == 'flat-science'
+        assert whole_channel_plan['mixed_routing_detected'] is False
+        assert any(channel['renderer'] == 'live-text' for channel in whole_channel_plan['channels'])
+        assert json.loads(job_state.read_text(encoding='utf-8-sig'))['status'] == 'INPUT_PREPARED'
+        assert len(json.loads(artifact_ledger.read_text(encoding='utf-8-sig'))['artifacts']) == 2
         assert qa['status'] == 'PASS' and qa['metrics']['ssim'] == 1.0
         assert qa['metrics']['delta_e2000_mean'] == 0.0
         assert json.loads(font_report.read_text(encoding='utf-8-sig'))['status'] == 'PASS'
@@ -200,8 +232,8 @@ def main() -> int:
             'schema_version': '1.0',
             'objects': [
                 {'id': 'panel_a', 'name': 'Panel_A', 'type': 'panel', 'parent_id': 'figure', 'bbox': [0, 0, 200, 120]},
-                {'id': 'panel_a.mouse', 'name': 'Mouse', 'type': 'animal', 'parent_id': 'panel_a', 'bbox': [10, 10, 65, 50], 'mask_ref': 'mouse-mask.png', 'confidence': {'segmentation': 0.95, 'classification': 0.9}},
-                {'id': 'panel_a.cell', 'name': 'Main_Cell', 'type': 'cell', 'parent_id': 'panel_a', 'bbox': [100, 30, 80, 70], 'confidence': {'segmentation': 0.9, 'classification': 0.92}},
+                {'id': 'panel_a.mouse', 'name': 'Mouse', 'type': 'animal', 'parent_id': 'panel_a', 'bbox': [10, 10, 65, 50], 'mask_ref': 'mouse-mask.png', 'renderer': 'reference-fidelity', 'paint_order': 1, 'confidence': {'segmentation': 0.95, 'classification': 0.9}},
+                {'id': 'panel_a.cell', 'name': 'Main_Cell', 'type': 'cell', 'parent_id': 'panel_a', 'bbox': [100, 30, 80, 70], 'mask_policy': 'bbox', 'renderer': 'flat-science', 'paint_order': 2, 'confidence': {'segmentation': 0.9, 'classification': 0.92}},
             ],
             'relations': [{'type': 'points_to', 'source_id': 'panel_a.mouse', 'target_id': 'panel_a.cell'}],
         }), encoding='utf-8')
@@ -221,11 +253,51 @@ def main() -> int:
             '--canonical-canvas', str(canonical_root / 'canonical-canvas.json'), '--semantic-manifest', str(semantic_manifest),
             '--scene', str(scene_path), '--playback-plan', str(plan_path), '--batch-size', '2',
         ])
+        mixed_channel_plan_path = root / 'mixed-channel-plan.json'
+        run([sys.executable, str(scripts / 'build_channel_plan.py'), '--image', str(canonical_root / 'canonical.png'),
+             '--mode-report', str(mode_report), '--text-manifest', str(canonical_root / 'text-manifest.json'),
+             '--semantic-manifest', str(semantic_manifest), '--output', str(mixed_channel_plan_path)])
+        hybrid_assets = root / 'hybrid-assets'
+        run([sys.executable, str(scripts / 'prepare_hybrid_assets.py'), '--cleaned-image', str(canonical_root / 'cleaned.png'),
+             '--channel-plan', str(mixed_channel_plan_path), '--semantic-manifest', str(semantic_manifest), '--output-dir', str(hybrid_assets)])
+        unsafe_order_manifest = root / 'unsafe-order-manifest.json'
+        unsafe_order = json.loads(semantic_manifest.read_text(encoding='utf-8'))
+        next(item for item in unsafe_order['objects'] if item['id'] == 'panel_a.cell')['paint_order'] = 0
+        unsafe_order_manifest.write_text(json.dumps(unsafe_order), encoding='utf-8')
+        unsafe_order_plan = root / 'unsafe-order-plan.json'
+        run([sys.executable, str(scripts / 'build_channel_plan.py'), '--image', str(canonical_root / 'canonical.png'),
+             '--mode-report', str(mode_report), '--text-manifest', str(canonical_root / 'text-manifest.json'),
+             '--semantic-manifest', str(unsafe_order_manifest), '--output', str(unsafe_order_plan)])
+        run_failure([sys.executable, str(scripts / 'prepare_hybrid_assets.py'), '--cleaned-image', str(canonical_root / 'cleaned.png'),
+                     '--channel-plan', str(unsafe_order_plan), '--semantic-manifest', str(unsafe_order_manifest),
+                     '--output-dir', str(root / 'unsafe-order-assets')], 'paint after every fidelity object')
+        escaping_manifest = root / 'escaping-mask-manifest.json'
+        escaping = json.loads(semantic_manifest.read_text(encoding='utf-8'))
+        cell_object = next(item for item in escaping['objects'] if item['id'] == 'panel_a.cell')
+        cell_object.pop('mask_policy', None)
+        cell_object['mask_ref'] = '../outside-mask.png'
+        escaping_manifest.write_text(json.dumps(escaping), encoding='utf-8')
+        escaping_plan = root / 'escaping-mask-plan.json'
+        run([sys.executable, str(scripts / 'build_channel_plan.py'), '--image', str(canonical_root / 'canonical.png'),
+             '--mode-report', str(mode_report), '--text-manifest', str(canonical_root / 'text-manifest.json'),
+             '--semantic-manifest', str(escaping_manifest), '--output', str(escaping_plan)])
+        run_failure([sys.executable, str(scripts / 'prepare_hybrid_assets.py'), '--cleaned-image', str(canonical_root / 'cleaned.png'),
+                     '--channel-plan', str(escaping_plan), '--semantic-manifest', str(escaping_manifest),
+                     '--output-dir', str(root / 'escaping-mask-assets')], 'escapes the semantic manifest directory')
+        transparent_svg = root / 'transparent-overlay.svg'
+        run([sys.executable, str(scripts / 'vectorize_local.py'), str(hybrid_assets / 'flat-overlay.png'),
+             '--output-svg', str(transparent_svg), '--preview', str(root / 'transparent-preview.png'),
+             '--report', str(root / 'transparent-report.json'), '--transparent-background', '--no-text-inpaint',
+             '--colors', '4', '--min-area', '3', '--simplify', '1.2'])
+        run([sys.executable, str(scripts / 'validate_vector_svg.py'), '--svg', str(transparent_svg),
+             '--report', str(root / 'transparent-validation.json')])
         run([
             sys.executable, str(scripts / 'apply_semantic_qa.py'), '--scene', str(scene_path), '--qa-report', str(qa_report),
         ])
         scene = json.loads(scene_path.read_text(encoding='utf-8-sig'))
         plan = json.loads(plan_path.read_text(encoding='utf-8-sig'))
+        mixed_channel_plan = json.loads(mixed_channel_plan_path.read_text(encoding='utf-8-sig'))
+        hybrid_report = json.loads((hybrid_assets / 'hybrid-assets-report.json').read_text(encoding='utf-8-sig'))
         assignment = {item['render_node_id']: item['semantic_object_id'] for item in scene['memberships']}
         assert scene['acceptance']['coverage'] == 1.0
         assert scene['acceptance']['unique_non_shared_assignment'] is True
@@ -235,6 +307,10 @@ def main() -> int:
         assert assignment['FESILENT_TEXT_label'] == 'editable_text'
         assert next(item for item in scene['memberships'] if item['render_node_id'] == 'mouse-fill')['evidence']['evidence_source'] == 'mask_bbox_proxy'
         assert all(len(batch['render_node_ids']) <= 2 for batch in plan['batches'])
+        assert mixed_channel_plan['mixed_routing_detected'] is True
+        assert mixed_channel_plan['mixed_execution_enabled'] is False
+        assert hybrid_report['recomposition_exact'] is True and hybrid_report['paint_order_safe'] is True
+        assert '<rect id="background"' not in transparent_svg.read_text(encoding='utf-8')
         regional_qa_report = root / 'regional-qa-report.json'
         run([
             sys.executable, str(scripts / 'qa_compare.py'), '--reference', str(canonical_root / 'canonical.png'),
@@ -244,6 +320,30 @@ def main() -> int:
         assert regional_qa['metrics']['edge_precision'] == 1.0
         assert regional_qa['metrics']['edge_f1'] == 1.0
         assert any(region['id'] == 'panel_a.mouse' for region in regional_qa['regions'])
+        correction_plan_path = root / 'correction-plan.json'
+        run([sys.executable, str(scripts / 'localize_semantic_differences.py'), '--reference', str(canonical_root / 'canonical.png'),
+             '--render', str(canonical_root / 'canonical.png'), '--regions', str(semantic_manifest), '--qa-report', str(regional_qa_report),
+             '--output', str(correction_plan_path)])
+        correction_plan = json.loads(correction_plan_path.read_text(encoding='utf-8-sig'))
+        assert correction_plan['automatic_application_allowed'] is False
+        alignment_reference = np.full((80, 80, 3), 255, dtype=np.uint8)
+        alignment_render = alignment_reference.copy()
+        cv2.rectangle(alignment_reference, (20, 22), (36, 42), (20, 20, 20), thickness=-1)
+        cv2.rectangle(alignment_render, (25, 22), (41, 42), (20, 20, 20), thickness=-1)
+        for path, image in ((root / 'alignment-reference.png', alignment_reference), (root / 'alignment-render.png', alignment_render)):
+            ok, payload = cv2.imencode('.png', image)
+            if not ok:
+                raise RuntimeError('could not encode alignment fixture')
+            payload.tofile(path)
+        alignment_regions = root / 'alignment-regions.json'
+        alignment_regions.write_text(json.dumps({'objects': [{'id': 'shifted-cell', 'type': 'cell', 'bbox': [14, 16, 34, 34]}]}), encoding='utf-8')
+        alignment_plan_path = root / 'alignment-plan.json'
+        run([sys.executable, str(scripts / 'localize_semantic_differences.py'), '--reference', str(root / 'alignment-reference.png'),
+             '--render', str(root / 'alignment-render.png'), '--regions', str(alignment_regions), '--output', str(alignment_plan_path),
+             '--max-shift', '8', '--min-improvement', '0.02'])
+        alignment_plan = json.loads(alignment_plan_path.read_text(encoding='utf-8-sig'))
+        assert alignment_plan['safe_move_candidate_count'] == 1
+        assert alignment_plan['candidates'][0]['suggested_translation']['dx'] == -5
         print(json.dumps({
             'ok': True,
             'test': 'canonical-multimode-runtime-contract',
@@ -254,6 +354,9 @@ def main() -> int:
             'live_text': len(live_text),
             'text_runs': len(live_text[0]['text']['runs']),
             'auto_mode': mode['selected_mode'],
+            'channel_plan_mixed_detection': mixed_channel_plan['mixed_routing_detected'],
+            'hybrid_recomposition_exact': hybrid_report['recomposition_exact'],
+            'job_state_resume': json.loads(job_state.read_text(encoding='utf-8-sig'))['status'],
             'batch_contract_counts': [int(batch['atomic_count']) for batch in many_playback['batches']],
             'semantic_objects': len(scene['objects']),
             'semantic_fragments': len(scene['fragments']),

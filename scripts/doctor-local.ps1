@@ -5,6 +5,8 @@ param(
     [switch]$SkipIllustrator,
     [switch]$RequireIllustratorOpen,
     [switch]$RequireReferenceFidelity,
+    [switch]$RunProductionCanary,
+    [string]$CanaryOutputRoot = '',
     [switch]$Json
 )
 
@@ -35,9 +37,11 @@ if ($null -eq $python) {
 $requiredFiles = @(
     'vectorize_local.py', 'vectorize-local.ps1', 'merge_live_text.py',
     'prepare_geometry_cache.py', 'run_cell_lct.ps1', 'cell_lct_cached_runtime.jsx',
-    'prepare_reference.py', 'route_mode.py', 'qa_compare.py', 'validate_text_fonts.py',
+    'prepare_reference.py', 'route_mode.py', 'build_channel_plan.py', 'job_contract.py',
+    'prepare_hybrid_assets.py', 'localize_semantic_differences.py', 'qa_compare.py', 'validate_text_fonts.py',
     'validate_vector_svg.py', 'self_test.py', 'resolve-python.ps1', 'text_manifest_contract.py', 'validate-illustrator-fonts.ps1',
     'run_reference_fidelity.ps1', 'reference_fidelity_runtime.jsx',
+    'run_hybrid_overlay.ps1', 'export_hybrid_qa.ps1', 'hybrid_qa_runtime.jsx',
     'build_semantic_scene.py', 'apply_semantic_qa.py', 'semantic_edit_qa.py',
     'semantic-editor.ps1', 'semantic_editor.jsx',
     'run_from_image.ps1', 'resolve-illustrator.ps1', 'requirements.txt',
@@ -62,7 +66,7 @@ if (-not $SkipIllustrator) {
     $process = Get-CellLctRunningIllustratorProcess
     $runningRuntime = Resolve-CellLctIllustratorRuntime -RequireRunning
     if ($null -ne $runningRuntime) {
-        Add-Check 'illustrator-open' 'PASS' "$($runningRuntime.DisplayName) is already running." $RequireIllustratorOpen.IsPresent
+        Add-Check 'illustrator-open' 'PASS' "$($runningRuntime.DisplayName) is already running." ($RequireIllustratorOpen.IsPresent -or $RunProductionCanary.IsPresent)
         $illustrator = $null
         try {
             $illustrator = New-Object -ComObject $runningRuntime.ProgId
@@ -78,15 +82,51 @@ if (-not $SkipIllustrator) {
             } else {
                 Add-Check 'reference-fidelity-image-trace' 'FAIL' 'Illustrator High Fidelity Photo tracing preset was not found.' $RequireReferenceFidelity.IsPresent
             }
+            if ($RunProductionCanary) {
+                $canaryId = [Guid]::NewGuid().ToString('N')
+                if ([string]::IsNullOrWhiteSpace($CanaryOutputRoot)) { $canaryRoot = Join-Path ([IO.Path]::GetTempPath()) "fesilent-illustrator-canary-$canaryId" }
+                else { $canaryRoot = [IO.Path]::GetFullPath($CanaryOutputRoot) }
+                New-Item -ItemType Directory -Force -Path $canaryRoot | Out-Null
+                $canaryAi = Join-Path $canaryRoot "canary-$canaryId.ai"; $canaryPng = Join-Path $canaryRoot "canary-$canaryId.png"
+                $canaryConfig = [ordered]@{ id = $canaryId; ai = ($canaryAi -replace '\\', '/'); png = ($canaryPng -replace '\\', '/') } | ConvertTo-Json -Compress
+                $canaryScript = @"
+(function(cfg){
+  var original = app.documents.length ? app.activeDocument : null; var canary = null;
+  try {
+    canary = app.documents.add(DocumentColorSpace.RGB, 64, 64);
+    var layer = canary.layers[0]; layer.name = 'FESILENT_CANARY_' + cfg.id;
+    var shape = layer.pathItems.rectangle(54, 8, 42, 30); shape.name = 'FESILENT_CANARY_PATH';
+    shape.stroked = true; shape.strokeWidth = 2; shape.filled = true;
+    var fill = new RGBColor(); fill.red = 52; fill.green = 112; fill.blue = 184; shape.fillColor = fill;
+    var text = layer.textFrames.pointText([8, 14]); text.name = 'FESILENT_CANARY_TEXT'; text.contents = 'Aa2'; text.textRange.characterAttributes.size = 10;
+    canary.saveAs(new File(cfg.ai), new IllustratorSaveOptions());
+    var png = new ExportOptionsPNG24(); png.antiAliasing = true; png.transparency = true; png.artBoardClipping = true; png.horizontalScale = 100; png.verticalScale = 100;
+    canary.exportFile(new File(cfg.png), ExportType.PNG24, png);
+    var result = {pathItems: layer.pathItems.length, textFrames: layer.textFrames.length, width: canary.width, height: canary.height};
+    canary.close(SaveOptions.DONOTSAVECHANGES); canary = null; if (original) original.activate(); return 'OK|' + JSON.stringify(result);
+  } catch (error) {
+    try { if (canary) canary.close(SaveOptions.DONOTSAVECHANGES); } catch (_) {}
+    try { if (original) original.activate(); } catch (_) {} return 'ERROR|' + String(error);
+  }
+})($canaryConfig);
+"@
+                $canaryResponse = [string]$illustrator.DoJavaScript($canaryScript)
+                if (-not $canaryResponse.StartsWith('OK|')) { throw "Illustrator canary runtime failed: $canaryResponse" }
+                $canaryResult = $canaryResponse.Substring(3) | ConvertFrom-Json
+                if (-not (Test-Path -LiteralPath $canaryAi -PathType Leaf) -or -not (Test-Path -LiteralPath $canaryPng -PathType Leaf)) { throw 'Illustrator canary did not produce both AI and PNG artifacts.' }
+                if ([int]$canaryResult.pathItems -lt 1 -or [int]$canaryResult.textFrames -lt 1) { throw 'Illustrator canary lost the native path or live text object.' }
+                Add-Check 'illustrator-production-canary' 'PASS' "Native path, live text, AI save, and PNG export passed. Artifacts: $canaryRoot" $true
+            }
         } catch {
-            Add-Check 'reference-fidelity-image-trace' 'FAIL' "Could not inspect Image Trace presets: $($_.Exception.Message)" $RequireReferenceFidelity.IsPresent
+            if ($RunProductionCanary) { Add-Check 'illustrator-production-canary' 'FAIL' $_.Exception.Message $true }
+            else { Add-Check 'reference-fidelity-image-trace' 'FAIL' "Could not inspect Image Trace presets: $($_.Exception.Message)" $RequireReferenceFidelity.IsPresent }
         } finally {
             if ($null -ne $illustrator) { [Runtime.InteropServices.Marshal]::ReleaseComObject($illustrator) | Out-Null }
         }
     } elseif ($null -ne $process) {
         Add-Check 'illustrator-open' 'FAIL' 'The running Illustrator version is not supported by this runtime.' $true
     }
-    elseif ($RequireIllustratorOpen) { Add-Check 'illustrator-open' 'FAIL' 'Open Illustrator and the target document yourself.' $true }
+    elseif ($RequireIllustratorOpen -or $RunProductionCanary) { Add-Check 'illustrator-open' 'FAIL' 'Open Illustrator and the target document yourself.' $true }
     else { Add-Check 'illustrator-open' 'WARN' 'Open Illustrator and the target document before drawing.' $false }
 }
 

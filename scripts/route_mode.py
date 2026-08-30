@@ -13,9 +13,9 @@ import numpy as np
 from PIL import Image
 
 
-def image_metrics(path: Path) -> dict:
-    with Image.open(path) as image:
-        rgba = np.asarray(image.convert("RGBA"), dtype=np.uint8)
+def rgba_metrics(rgba: np.ndarray) -> dict:
+    if rgba.ndim != 3 or rgba.shape[2] != 4 or rgba.shape[0] < 1 or rgba.shape[1] < 1:
+        raise ValueError("RGBA input must be a non-empty HxWx4 array")
     rgb = rgba[:, :, :3]
     alpha = rgba[:, :, 3]
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
@@ -40,6 +40,12 @@ def image_metrics(path: Path) -> dict:
         "texture_fraction": float(np.mean(high_frequency > 0.025)),
         "rgb_standard_deviation": [float(value) for value in np.std(sample.reshape(-1, 3), axis=0)],
     }
+
+
+def image_metrics(path: Path) -> dict:
+    with Image.open(path) as image:
+        rgba = np.asarray(image.convert("RGBA"), dtype=np.uint8)
+    return rgba_metrics(rgba)
 
 
 def route(metrics: dict, requested: str, profile: dict) -> tuple[str, list[str], bool]:

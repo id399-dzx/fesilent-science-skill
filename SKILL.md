@@ -10,8 +10,9 @@ Reconstruct scientific figures locally in the user's already-open Adobe Illustra
 - `flat-science`: solid-fill scientific diagrams and line art using the JSON geometry cache.
 - `reference-fidelity`: references containing gradients, watercolor, transparency, texture, fine linework, or dense particles, using Illustrator High Fidelity Photo Image Trace and an immutable native `.ai` cache.
 - `auto`: inspect the canonical reference and prefer `reference-fidelity` when classification is uncertain.
+- `hybrid-overlay`: opt-in execution for a verified fidelity base followed by flat/native overlays and live text; select it only through `auto -EnableHybrid` after its mask, paint-order, and transform gates pass.
 
-Read [references/workflow.md](references/workflow.md), [references/workflow-spec.md](references/workflow-spec.md), and [references/illustrator-runtime.md](references/illustrator-runtime.md) before execution. For editable object recognition, also read [references/semantic-scene.md](references/semantic-scene.md). Read [references/text-manifest.md](references/text-manifest.md) when creating or validating text, and [references/qa-baselines.md](references/qa-baselines.md) before choosing thresholds.
+Read [references/workflow.md](references/workflow.md), [references/workflow-spec.md](references/workflow-spec.md), [references/illustrator-runtime.md](references/illustrator-runtime.md), and [references/orchestration.md](references/orchestration.md) before execution. Read [references/hybrid-routing.md](references/hybrid-routing.md) only for mixed execution. For editable object recognition, also read [references/semantic-scene.md](references/semantic-scene.md). Read [references/text-manifest.md](references/text-manifest.md) when creating or validating text, and [references/qa-baselines.md](references/qa-baselines.md) before choosing thresholds.
 
 ## Public-response contract
 
@@ -26,6 +27,7 @@ Read [references/workflow.md](references/workflow.md), [references/workflow-spec
 - Require Windows 10/11 x64, PowerShell 5.1+, Python 3.11–3.14, and Illustrator 2026 / `Illustrator.Application.30`; Illustrator 2023 / `Illustrator.Application.27` is the validated flat-mode fallback.
 - Let the user open and manage Illustrator and the target document. Do not launch, restart, close, focus, move, or resize Illustrator.
 - Run `scripts/doctor-local.ps1 -RequireIllustratorOpen`; add `-RequireReferenceFidelity` for a fidelity job.
+- After an Illustrator/runtime update or uncertain native capability failure, run `scripts/doctor-local.ps1 -RequireIllustratorOpen -RunProductionCanary`.
 - If dependencies are missing, run `scripts/setup_local.ps1`.
 - Image processing, text masking, tracing, caching, playback, and QA are local. Do not upload the reference to a third-party vectorization or OCR service. No credentials are required.
 
@@ -40,6 +42,8 @@ Read [references/workflow.md](references/workflow.md), [references/workflow-spec
 ## Mode routing
 
 Run `route_mode.py` with `auto` unless the user explicitly selects a mode. Use local color cardinality, gradient prevalence, local variance, texture, and alpha evidence. Do not apply flat-style constraints in `reference-fidelity`.
+
+Always build `channel-plan.json` after global routing. A unanimous non-text plan may refine `auto`. If flat and fidelity channels coexist, use global fidelity by default. Enable `hybrid-overlay` only when explicitly requested and when every body object has an explicit renderer, numeric paint order, and exact mask or approved bbox mask; all flat/native objects must paint above all fidelity objects.
 
 ### flat-science
 
@@ -72,10 +76,12 @@ Only physically group appearance-atomic nodes that are consecutive in paint orde
 - Preserve existing artwork. Never delete, hide, replace, rename, move, or cover prior objects.
 - Before the first content object, create live text `小红书：费思量` at the active artboard's bottom-right. Keep it above this job and reuse its stable name on resume so it appears exactly once.
 - Maintain source/native paint order; never reorder objects by area.
-- Keep one Illustrator connection for the entire job and resume from the first incomplete batch.
+- Keep one Illustrator connection per renderer stage and lock every stage to the same unique target-document identity. Ordinary flat or fidelity jobs use one stage; hybrid jobs must compare the independently resolved transforms before combined QA.
 - Save the final `.ai` only after all batches complete.
 
 ## Execution
+
+Initialize atomic job state and the artifact ledger before canonical preparation. Record failures, bind resume to the source hash and execution profile, and validate all recorded hashes before completion.
 
 For a source image and its target-specific manifest:
 
@@ -87,6 +93,8 @@ powershell -ExecutionPolicy Bypass -File scripts/run_from_image.ps1 `
   -SemanticManifest SEMANTIC_MANIFEST `
   -Mode auto
 ```
+
+For a mixed semantic manifest that satisfies [references/hybrid-routing.md](references/hybrid-routing.md), add `-EnableHybrid`. Without this explicit switch, mixed detection remains a safe fidelity fallback.
 
 Use `-CandidateCleaned` only as a masked cleanup candidate. Use `-PreserveOneToOne` when the target document is itself the canonical-size QA canvas. Use `-QaThresholds` only with a calibrated profile for the relevant figure class.
 
@@ -100,9 +108,11 @@ Do not report success until:
 - `小红书：费思量` was the first visible job object, remains editable, and occurs once;
 - existing target artwork is unchanged;
 - the final AI is saved and a temporary canonical-size QA document/board was exported independently;
+- hybrid jobs prove exact offline recomposition, overlay-only paint order, identical renderer transforms, one attribution, and combined-root canonical QA;
 - semantic assignment has 100% coverage and unique non-shared ownership; physical grouping preserves the canonical render;
 - an automatic hide test in a disposable native-cache document proves that a representative semantic object changes only its declared mask/bbox region;
 - dimensions match exactly and the calibrated grayscale/RGB SSIM, edge recall/precision/F1, CIEDE2000, regional, and optional LPIPS gates pass;
 - failures are reported as failures, never silently downgraded from `reference-fidelity` to `flat-science`.
+- semantic difference localization may suggest bounded moves, but never applies them automatically; every accepted move requires a new render and QA, with a two-cycle non-improvement stop.
 
 Use sequential names `shibielujing1`, `shibielujing2`, ... for every job with `allocate_shibielujing_name.py`.

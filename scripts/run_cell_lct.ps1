@@ -28,6 +28,9 @@ param(
     [int]$CheckpointSeconds = 30,
     [ValidateRange(1, 50)]
     [int]$InSessionRetryLimit = 12,
+    [string]$TargetDocumentName = '',
+    [switch]$SkipAttribution,
+    [switch]$PreserveOneToOne,
     [switch]$DryRun,
     [switch]$QuietExistingGroups
 )
@@ -147,6 +150,7 @@ function Draw-Attribution([object]$illustrator, [string]$documentName, [object]$
         targetDocumentName = $documentName
         rootGroupName = [string]$state.root_group_name
         attributionGroupName = 'CELL_LCT_ATTRIBUTION'
+        requireAttribution = -not [bool]$SkipAttribution
         attributionObjectName = 'CELL_LCT_ATTRIBUTION_TEXT'
         attributionText = '小红书：费思量'
         attributionFontFamily = 'Microsoft YaHei'
@@ -178,6 +182,7 @@ function Resolve-PlacementTransform([object]$illustrator, [string]$documentName)
         placement = $Placement
         maxWidthFraction = $MaxWidthFraction
         maxHeightFraction = $MaxHeightFraction
+        preserveOneToOne = [bool]$PreserveOneToOne
         targetLayerName = $TargetLayerName
     }
     $result = Invoke-CachedRuntime $illustrator $configuration
@@ -339,8 +344,10 @@ function Normalize-RootStackAndRemoveOrphans([object]$illustrator, [string]$docu
     if(batch!==null&&batch.parent===root){batch.zOrder(ZOrderMethod.BRINGTOFRONT);}
   }
   var attribution=namedGroup(root,c.attributionGroupName);
-  if(attribution===null){return 'ERROR|ATTRIBUTION_GROUP_MISSING';}
-  attribution.zOrder(ZOrderMethod.BRINGTOFRONT);
+  if(c.requireAttribution){
+    if(attribution===null){return 'ERROR|ATTRIBUTION_GROUP_MISSING';}
+    attribution.zOrder(ZOrderMethod.BRINGTOFRONT);
+  }
 
   // Existing artwork is immutable. Never remove, hide, rename, or replace
   // any page item outside this job's root group.
@@ -377,6 +384,7 @@ function Assert-CompleteArtwork([object]$illustrator, [string]$documentName) {
         batches = $batchExpectations
         attributionGroupName = 'CELL_LCT_ATTRIBUTION'
         attributionObjectName = 'CELL_LCT_ATTRIBUTION_TEXT'
+        requireAttribution = -not [bool]$SkipAttribution
     }
     $payload = ConvertTo-JsJson $configuration
     $script = @"
@@ -404,8 +412,10 @@ function Assert-CompleteArtwork([object]$illustrator, [string]$documentName) {
   var root=namedGroup(doc,c.rootGroupName);
   if(root===null){return 'ERROR|ROOT_GROUP_MISSING';}
   var attribution=namedGroup(root,c.attributionGroupName);
-  if(attribution===null){return 'ERROR|ATTRIBUTION_GROUP_MISSING';}
-  if(namedArtwork(attribution,c.attributionObjectName)===null){return 'ERROR|ATTRIBUTION_TEXT_MISSING';}
+  if(c.requireAttribution){
+    if(attribution===null){return 'ERROR|ATTRIBUTION_GROUP_MISSING';}
+    if(namedArtwork(attribution,c.attributionObjectName)===null){return 'ERROR|ATTRIBUTION_TEXT_MISSING';}
+  }
   var missing=0;
   for(var b=0;b<c.batches.length;b+=1){
     var batch=namedGroup(root,c.batches[b].groupName);
@@ -441,14 +451,24 @@ try {
         throw 'AI_DOCUMENT_REQUIRED|Open the target Illustrator document yourself before drawing.'
     }
 
-    $targetDocumentName = [string]$illustrator.ActiveDocument.Name
+    if ([string]::IsNullOrWhiteSpace($TargetDocumentName)) {
+        $targetDocumentName = [string]$illustrator.ActiveDocument.Name
+    } else {
+        $matchingDocumentName = $null; $matchingDocumentCount = 0
+        for ($documentIndex = 1; $documentIndex -le $illustrator.Documents.Count; $documentIndex++) {
+            $candidateName = [string]$illustrator.Documents.Item($documentIndex).Name
+            if ($candidateName -eq $TargetDocumentName) { $matchingDocumentName = $candidateName; $matchingDocumentCount++ }
+        }
+        if ($matchingDocumentCount -ne 1) { throw "TARGET_DOCUMENT_IDENTITY_ERROR|Expected exactly one open document named $TargetDocumentName." }
+        $targetDocumentName = $matchingDocumentName
+    }
     # The requested live attribution is the first visible object for every
     # drawing job. The runtime call is idempotent, so resume never duplicates it.
     if ($null -eq $state.placement_transform) {
         $state.placement_transform = Resolve-PlacementTransform $illustrator $targetDocumentName
         Save-State $state
     }
-    Draw-Attribution $illustrator $targetDocumentName $state.placement_transform | Out-Null
+    if (-not $SkipAttribution) { Draw-Attribution $illustrator $targetDocumentName $state.placement_transform | Out-Null }
     $existingGroups = @(Get-ExistingBatchGroups $illustrator $targetDocumentName)
     $lastCheckpoint = [DateTime]::UtcNow
     $hasCheckpoint = Test-Path -LiteralPath $OutputAi

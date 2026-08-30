@@ -20,6 +20,7 @@ param(
     [string]$QaPng,
     [string]$TargetPreview,
     [string]$TracingPreset = '',
+    [string]$TargetDocumentName = '',
 
     [ValidateRange(1, 50)]
     [int]$BatchSize = 20,
@@ -82,7 +83,17 @@ $illustrator = $null
 try {
     $illustrator = New-Object -ComObject $resolvedRuntime.ProgId
     if ($illustrator.Documents.Count -lt 1) { throw 'An open Illustrator target document is required.' }
-    $targetDocumentName = [string]$illustrator.ActiveDocument.Name
+    if ([string]::IsNullOrWhiteSpace($TargetDocumentName)) {
+        $targetDocumentName = [string]$illustrator.ActiveDocument.Name
+    } else {
+        $matchingDocumentName = $null; $matchingDocumentCount = 0
+        for ($documentIndex = 1; $documentIndex -le $illustrator.Documents.Count; $documentIndex++) {
+            $candidateName = [string]$illustrator.Documents.Item($documentIndex).Name
+            if ($candidateName -eq $TargetDocumentName) { $matchingDocumentName = $candidateName; $matchingDocumentCount++ }
+        }
+        if ($matchingDocumentCount -ne 1) { throw "TARGET_DOCUMENT_IDENTITY_ERROR|Expected exactly one open document named $TargetDocumentName." }
+        $targetDocumentName = $matchingDocumentName
+    }
     $jobId = ($stem -replace '[^A-Za-z0-9_-]', '_')
     $highFidelityZh = -join ([char[]](0x9AD8, 0x4FDD, 0x771F, 0x5EA6, 0x7167, 0x7247))
     $highColorZh = '[' + (-join ([char[]](0x9AD8, 0x8272))) + ']'

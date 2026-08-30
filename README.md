@@ -11,6 +11,9 @@
 - 文字保持为 Illustrator Live Text，支持上下标、希腊字母、混合字号和基线偏移。
 - 自动识别面板、细胞、组织、小鼠、化学结构、箭头、颗粒等语义对象，方便选择、隐藏、移动和继续编辑。
 - 使用独立 Canonical Canvas 做尺寸、文字、边缘、色差和结构一致性检查。
+- 支持显式开启的安全混合模式：纹理底图使用高保真描摹，规则前景使用透明矢量覆盖，文字保持 Live Text。
+- 为每个语义对象生成组件渲染计划，并输出不会自动执行的局部纠偏建议。
+- 使用统一任务状态与 SHA-256 工件账本绑定输入、最终 AI、QA 渲染和报告，支持失败恢复。
 - 图片处理、追踪、缓存与 QA 全程在本地完成，不上传第三方矢量化或 OCR 服务。
 
 ## 运行环境
@@ -53,6 +56,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\doctor-local.ps1 -RequireIllu
 
 高保真任务可追加 `-RequireReferenceFidelity`。
 
+Illustrator 或运行脚本升级后，可显式运行临时文档 canary：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\doctor-local.ps1 -RequireIllustratorOpen -RunProductionCanary
+```
+
 ## 快速使用
 
 1. 打开 Adobe Illustrator 2026，并打开需要接收图稿的目标文档。
@@ -68,13 +77,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\doctor-local.ps1 -RequireIllu
 
 每次绘制开始时，Skill 会先在右下角创建可编辑文字 `小红书：费思量`，再绘制正文内容。
 
-## 三种绘制模式
+## 四种绘制模式
 
 | 模式 | 适用内容 | 处理方式 |
 | --- | --- | --- |
 | `auto` | 不确定参考图类型时 | 自动检测颜色、渐变、纹理、透明度和细线；不确定时优先高保真模式 |
 | `flat-science` | 扁平科研图、纯色图标、规则线稿 | 本地矢量化并生成 JSON geometry cache |
 | `reference-fidelity` | 水彩、渐变、半透明、纹理、密集颗粒 | Illustrator 高保真 Image Trace、Expand 和原生 `.ai` 缓存 |
+| `hybrid-overlay` | 纹理背景之上叠加规则矢量与文字 | 显式 `-EnableHybrid`，互斥遮罩、双引擎同坐标合成和联合 QA |
 
 一般使用 `auto` 即可。复刻水彩、半透明或复杂科研插图时，也可以明确要求：
 
@@ -108,6 +118,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_from_image.ps1 `
   -Mode auto
 ```
 
+只有语义清单明确提供 renderer、paint_order 和 mask 时才能开启混合执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run_from_image.ps1 `
+  -InputImage "参考图路径" -OutputRoot "输出目录" `
+  -SemanticManifest "语义对象清单.json" -Mode auto -EnableHybrid
+```
+
+失败后用相同源图、模式、混合开关和原任务目录追加 `-ResumeJob "输出目录\shibielujingN"`。
+
 文字清单和语义对象清单必须来自本次目标图。没有文字时应使用空文字清单，不能复用其他图片的标签。schema 2.0 的每个文字项必须明确填写 `coordinate_space`；候选去字图必须与原图尺寸完全一致。
 
 ## 输出与验收
@@ -118,6 +138,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_from_image.ps1 `
 - Canonical 尺寸预览 PNG
 - `semantic-scene.json`
 - `playback-plan.json`
+- `channel-plan.json`、`job-state.json`、`artifact-ledger.json` 和 `correction-plan.json`
 - 文字、glyph 预检和 Illustrator `app.textFonts` 最终字体校验结果
 - 灰度/RGB SSIM、边缘召回率/精确率/F1、CIEDE2000、语义分区和可选 LPIPS 报告
 - 代表性语义对象隐藏测试及区域外误伤报告

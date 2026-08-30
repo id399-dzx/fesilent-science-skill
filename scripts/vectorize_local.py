@@ -16,18 +16,19 @@ from PIL import Image
 from text_manifest_contract import load_text_manifest
 
 
-def read_image(path: Path) -> np.ndarray:
+def read_image(path: Path) -> tuple[np.ndarray, np.ndarray | None]:
     payload = np.fromfile(path, dtype=np.uint8)
     image = cv2.imdecode(payload, cv2.IMREAD_UNCHANGED)
     if image is None:
         raise ValueError(f"cannot decode image: {path}")
     if image.ndim == 2:
-        return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR), None
     if image.shape[2] == 4:
         bgr = image[:, :, :3].astype(np.float32)
         alpha = image[:, :, 3:4].astype(np.float32) / 255.0
-        return np.clip(bgr * alpha + 255.0 * (1.0 - alpha), 0, 255).astype(np.uint8)
-    return image[:, :, :3]
+        flattened = np.clip(bgr * alpha + 255.0 * (1.0 - alpha), 0, 255).astype(np.uint8)
+        return flattened, image[:, :, 3]
+    return image[:, :, :3], None
 
 
 def write_png(path: Path, image: np.ndarray) -> None:
@@ -103,6 +104,24 @@ def quantize(image_bgr: np.ndarray, colors: int) -> tuple[np.ndarray, list[tuple
     return labels, palette
 
 
+def quantize_masked(image_bgr: np.ndarray, foreground: np.ndarray, colors: int) -> tuple[np.ndarray, list[tuple[int, int, int]]]:
+    if foreground.shape != image_bgr.shape[:2] or not np.any(foreground):
+        raise ValueError('transparent input has no visible foreground pixels')
+    rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
+    pixels = rgb[foreground].reshape(1, -1, 3)
+    source = Image.fromarray(pixels, mode='RGB')
+    quantized = source.quantize(colors=colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    foreground_labels = np.asarray(quantized, dtype=np.int16).reshape(-1)
+    labels = np.full(foreground.shape, -1, dtype=np.int16)
+    labels[foreground] = foreground_labels
+    palette_raw = quantized.getpalette() or []
+    palette: list[tuple[int, int, int]] = []
+    for index in range(colors):
+        offset = index * 3
+        palette.append(tuple(int(value) for value in palette_raw[offset:offset + 3]) if offset + 2 < len(palette_raw) else (0, 0, 0))
+    return labels, palette
+
+
 def border_background(labels: np.ndarray) -> int:
     border = np.concatenate((labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]))
     return int(Counter(int(value) for value in border).most_common(1)[0][0])
@@ -130,7 +149,7 @@ def descendant_indices(hierarchy: np.ndarray, parent: int) -> list[int]:
     return result
 
 
-def trace_regions(labels: np.ndarray, palette: list[tuple[int, int, int]], background: int,
+def trace_regions(labels: np.ndarray, palette: list[tuple[int, int, int]], background: int | None,
                   min_area: float, simplify: float) -> list[dict]:
     regions: list[dict] = []
     for color_index, rgb in enumerate(palette):
@@ -165,13 +184,14 @@ def trace_regions(labels: np.ndarray, palette: list[tuple[int, int, int]], backg
     return regions
 
 
-def svg_document(width: int, height: int, background_rgb: tuple[int, int, int], regions: list[dict]) -> str:
+def svg_document(width: int, height: int, background_rgb: tuple[int, int, int] | None, regions: list[dict]) -> str:
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        f'  <rect id="background" x="0" y="0" width="{width}" height="{height}" fill="#{background_rgb[0]:02X}{background_rgb[1]:02X}{background_rgb[2]:02X}"/>',
-        '  <g id="local-vector-regions">',
     ]
+    if background_rgb is not None:
+        lines.append(f'  <rect id="background" x="0" y="0" width="{width}" height="{height}" fill="#{background_rgb[0]:02X}{background_rgb[1]:02X}{background_rgb[2]:02X}"/>')
+    lines.append('  <g id="local-vector-regions">')
     for index, region in enumerate(regions, 1):
         lines.append(
             f'    <path id="region-{index:05d}" d="{region["d"]}" fill="{region["fill"]}" fill-rule="evenodd" stroke="none"/>'
@@ -188,6 +208,7 @@ def main() -> int:
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--text-manifest', type=Path)
     parser.add_argument('--no-text-inpaint', action='store_true')
+    parser.add_argument('--transparent-background', action='store_true')
     parser.add_argument('--colors', type=int, default=12)
     parser.add_argument('--min-area', type=float, default=8.0)
     parser.add_argument('--simplify', type=float, default=0.8)
@@ -199,13 +220,22 @@ def main() -> int:
         parser.error('--min-area and --simplify must be non-negative')
 
     image_path = args.input_image.resolve()
-    image = read_image(image_path)
+    image, source_alpha = read_image(image_path)
     manifest = load_manifest(args.text_manifest.resolve() if args.text_manifest else None)
     cleaned, inpainted = (image.copy(), 0) if args.no_text_inpaint else remove_manifest_text(image, manifest)
-    write_png(args.preview.resolve(), cleaned)
-
-    labels, palette = quantize(cleaned, args.colors)
-    background = border_background(labels)
+    if args.transparent_background:
+        if source_alpha is None:
+            raise ValueError('--transparent-background requires an input image with an alpha channel')
+        foreground = source_alpha > 0
+        preview_rgba = cv2.cvtColor(cleaned, cv2.COLOR_BGR2BGRA)
+        preview_rgba[:, :, 3] = source_alpha
+        write_png(args.preview.resolve(), preview_rgba)
+        labels, palette = quantize_masked(cleaned, foreground, args.colors)
+        background = None
+    else:
+        write_png(args.preview.resolve(), cleaned)
+        labels, palette = quantize(cleaned, args.colors)
+        background = border_background(labels)
     regions = trace_regions(labels, palette, background, args.min_area, args.simplify)
     if not regions:
         raise ValueError('no vector regions survived; lower --min-area or increase --colors')
@@ -213,7 +243,8 @@ def main() -> int:
     height, width = cleaned.shape[:2]
     output_svg = args.output_svg.resolve()
     output_svg.parent.mkdir(parents=True, exist_ok=True)
-    output_svg.write_text(svg_document(width, height, palette[background], regions), encoding='utf-8')
+    background_rgb = palette[background] if background is not None else None
+    output_svg.write_text(svg_document(width, height, background_rgb, regions), encoding='utf-8')
 
     report = {
         'ok': True,
@@ -224,7 +255,8 @@ def main() -> int:
         'width': width,
         'height': height,
         'requested_colors': args.colors,
-        'background_color': '#%02X%02X%02X' % palette[background],
+        'background_color': '#%02X%02X%02X' % background_rgb if background_rgb is not None else None,
+        'transparent_background': bool(args.transparent_background),
         'regions': len(regions),
         'nodes': sum(int(item['nodes']) for item in regions),
         'text_boxes_inpainted': inpainted,

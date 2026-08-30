@@ -593,6 +593,7 @@
       (artboardWidth * Number(config.maxWidthFraction)) / sourceWidth,
       (artboardHeight * Number(config.maxHeightFraction)) / sourceHeight
     );
+    if (config.preserveOneToOne && artboardWidth >= sourceWidth && artboardHeight >= sourceHeight) scale = 1;
     var destinationWidth = sourceWidth * scale;
     var destinationHeight = sourceHeight * scale;
     var margin = Math.min(28, artboardWidth * 0.025);
