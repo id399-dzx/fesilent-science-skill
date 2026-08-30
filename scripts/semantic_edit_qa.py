@@ -30,6 +30,7 @@ def main() -> int:
     baseline = load_rgb(args.baseline)
     edited = load_rgb(args.edited)
     scene = json.loads(args.scene.resolve().read_text(encoding="utf-8-sig"))
+    manifest_root = Path(scene["semantic_manifest"]).resolve().parent if scene.get("semantic_manifest") else args.scene.resolve().parent
     objects = {item["id"]: item for item in scene.get("objects") or []}
     target = objects.get(args.semantic_object_id)
     dimensions_equal = baseline.shape == edited.shape
@@ -46,7 +47,7 @@ def main() -> int:
     expected[y0:y1, x0:x1] = 255
     mask_ref = target.get("mask_ref")
     if mask_ref:
-        mask_path = (args.scene.resolve().parent / str(mask_ref)).resolve()
+        mask_path = (manifest_root / str(mask_ref)).resolve()
         mask = cv2.imdecode(np.fromfile(mask_path, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
         if mask is None or mask.shape != expected.shape:
             raise ValueError(f"Semantic mask is missing or has wrong dimensions: {mask_path}")

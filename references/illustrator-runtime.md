@@ -15,7 +15,7 @@
 
 It intentionally refuses clipping, gradients, patterns, spot colors, raster images, meshes, live effects, symbols, and unsupported import types. Use this refusal to route the source to `reference-fidelity`; do not flatten the target to conceal a compatibility failure.
 
-Placement can proportionally fit the generated group to an existing artboard. This is target composition, not QA rendering.
+Placement can proportionally fit the generated group to an existing artboard. The first batch freezes artboard index/rectangle, scale, and origin in playback state; later batches reuse it and reject a changed artboard. This is target composition, not QA rendering. Flat QA is redrawn separately at one-to-one canonical coordinates.
 
 ## Reference-fidelity runtime
 
@@ -29,8 +29,8 @@ Every final top-level fragment receives a stable semantic name, `PageItem.note`,
 
 ## Text runtime
 
-Both modes create live `TextFrame` objects. A frame may contain `runs[]` with separate font/style, size, baseline shift, horizontal/vertical scale, fill, opacity, and tracking. Font and glyph validation occurs before playback; runtime fallback is prohibited.
+Both modes create live `TextFrame` objects. A frame may contain `runs[]` with separate font/style, size, baseline shift, horizontal/vertical scale, fill, opacity, and tracking. File-system glyph preflight is followed by an authoritative `app.textFonts` probe in the connected Illustrator instance; runtime fallback is prohibited.
 
 ## Canonical QA export
 
-QA export never uses the dimensions of an unrelated active artboard. It creates a temporary canonical-size document/artboard, copies only the generated content at canonical coordinates, renders with Illustrator, exports exactly one PNG at source dimensions, and closes the temporary document. The user's target artboard and existing content remain unchanged.
+QA export never uses the dimensions of an unrelated active artboard. It creates a temporary canonical-size document/artboard, copies or redraws only the generated content at canonical coordinates, renders with Illustrator, exports exactly one PNG at source dimensions, and closes the temporary document. The user's target artboard and existing content remain unchanged. Runtime JSON and semantic `PageItem.note` metadata are parsed as strict JSON and are never executed with `eval`.

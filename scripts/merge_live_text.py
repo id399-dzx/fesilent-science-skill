@@ -11,6 +11,8 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from text_manifest_contract import load_text_manifest
+
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK_NS = "http://www.w3.org/1999/xlink"
 ET.register_namespace("", SVG_NS)
@@ -62,7 +64,7 @@ def add_text(root: ET.Element, item: dict, viewbox: tuple[float, float, float, f
     content = str(item.get("content", "")) if not raw_runs else "".join(str(run.get("content", "")) for run in raw_runs)
     first_run = raw_runs[0] if raw_runs else item
     x0, y0, width, height = viewbox
-    normalized = item.get("coordinate_space", "normalized") == "normalized"
+    normalized = item.get("coordinate_space", "pixel") == "normalized"
     x = coordinate(item, "x", x0, width, normalized)
     y = coordinate(item, "y", y0, height, normalized)
     font_size_raw = finite(first_run.get("font_size", item.get("font_size", 12)), "font_size")
@@ -161,12 +163,8 @@ def main() -> int:
     if any(node.tag.split("}")[-1] == "image" for node in root.iter()):
         raise ValueError("input SVG contains a raster image node")
 
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-    if manifest.get("schema_version") not in {"1.0", "2.0"}:
-        raise ValueError("text manifest schema_version must be 1.0 or 2.0")
-    items = manifest.get("text_elements")
-    if not isinstance(items, list):
-        raise ValueError("text_elements must be an array")
+    manifest = load_text_manifest(manifest_path)
+    items = manifest["text_elements"]
 
     viewbox = parse_viewbox(root)
     existing_ids = {node.get("id") for node in root.iter() if node.get("id")}

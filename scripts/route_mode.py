@@ -42,25 +42,25 @@ def image_metrics(path: Path) -> dict:
     }
 
 
-def route(metrics: dict, requested: str) -> tuple[str, list[str], bool]:
+def route(metrics: dict, requested: str, profile: dict) -> tuple[str, list[str], bool]:
     if requested != "auto":
         return requested, ["explicit-mode"], False
     fidelity_signals: list[str] = []
-    if metrics["intermediate_alpha_fraction"] > 0.0005:
+    if metrics["intermediate_alpha_fraction"] > float(profile["intermediate_alpha_fraction_min"]):
         fidelity_signals.append("intermediate-alpha")
-    if metrics["sampled_quantized_unique_colors"] > 512:
+    if metrics["sampled_quantized_unique_colors"] > int(profile["high_color_cardinality_min"]):
         fidelity_signals.append("high-color-cardinality")
-    if metrics["gradient_area_fraction"] > 0.10:
+    if metrics["gradient_area_fraction"] > float(profile["gradient_area_fraction_min"]):
         fidelity_signals.append("large-gradient-area")
-    if metrics["local_variance_mean"] > 0.002:
+    if metrics["local_variance_mean"] > float(profile["local_variance_mean_min"]):
         fidelity_signals.append("local-color-variance")
-    if metrics["texture_fraction"] > 0.025:
+    if metrics["texture_fraction"] > float(profile["texture_fraction_min"]):
         fidelity_signals.append("texture")
     flat_confident = (
-        metrics["sampled_quantized_unique_colors"] <= 128
-        and metrics["gradient_area_fraction"] <= 0.12
-        and metrics["texture_fraction"] <= 0.08
-        and metrics["intermediate_alpha_fraction"] <= 0.0005
+        metrics["sampled_quantized_unique_colors"] <= int(profile["flat_unique_colors_max"])
+        and metrics["gradient_area_fraction"] <= float(profile["flat_gradient_area_fraction_max"])
+        and metrics["texture_fraction"] <= float(profile["flat_texture_fraction_max"])
+        and metrics["intermediate_alpha_fraction"] <= float(profile["flat_intermediate_alpha_fraction_max"])
     )
     if flat_confident:
         return "flat-science", ["low-color-low-texture"], False
@@ -74,9 +74,12 @@ def main() -> int:
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--mode", choices=("auto", "flat-science", "reference-fidelity"), default="auto")
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--profile", type=Path, default=Path(__file__).resolve().parent.parent / "profiles" / "routing.json")
     args = parser.parse_args()
     metrics = image_metrics(args.image.resolve())
-    selected, reasons, uncertain = route(metrics, args.mode)
+    profile_document = json.loads(args.profile.resolve().read_text(encoding="utf-8-sig"))
+    profile = profile_document["auto"]
+    selected, reasons, uncertain = route(metrics, args.mode, profile)
     report = {
         "schema_version": "1.0",
         "requested_mode": args.mode,
@@ -84,6 +87,7 @@ def main() -> int:
         "uncertain": uncertain,
         "reasons": reasons,
         "metrics": metrics,
+        "routing_profile": str(args.profile.resolve()),
     }
     args.report.resolve().parent.mkdir(parents=True, exist_ok=True)
     args.report.resolve().write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

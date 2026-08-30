@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0",
+  "auto": {
+    "intermediate_alpha_fraction_min": 0.0005,
+    "high_color_cardinality_min": 512,
+    "gradient_area_fraction_min": 0.10,
+    "local_variance_mean_min": 0.002,
+    "texture_fraction_min": 0.025,
+    "flat_unique_colors_max": 128,
+    "flat_gradient_area_fraction_max": 0.12,
+    "flat_texture_fraction_max": 0.08,
+    "flat_intermediate_alpha_fraction_max": 0.0005
+  }
+}

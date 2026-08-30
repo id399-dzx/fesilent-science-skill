@@ -5,6 +5,8 @@ param(
     [string]$WorkDir,
     [string]$OutputAi,
     [string]$OutputPng,
+    [string]$CanonicalCanvas = '',
+    [string]$TargetPreview = '',
     [ValidateRange(1, 50)]
     [int]$MinBatchSize = 20,
     [ValidateRange(1, 50)]
@@ -45,7 +47,14 @@ if ([string]::IsNullOrWhiteSpace($OutputPng)) {
 }
 $OutputAi = [IO.Path]::GetFullPath($OutputAi)
 $OutputPng = [IO.Path]::GetFullPath($OutputPng)
-foreach ($outputPath in @($OutputAi, $OutputPng)) {
+if (-not [string]::IsNullOrWhiteSpace($CanonicalCanvas)) {
+    $CanonicalCanvas = (Resolve-Path -LiteralPath $CanonicalCanvas).Path
+    if ([string]::IsNullOrWhiteSpace($TargetPreview)) {
+        $TargetPreview = Join-Path ([IO.Path]::GetDirectoryName($OutputPng)) "${stem}-target-preview.png"
+    }
+    $TargetPreview = [IO.Path]::GetFullPath($TargetPreview)
+}
+foreach ($outputPath in @($OutputAi, $OutputPng, $TargetPreview) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) {
     $directory = [IO.Path]::GetDirectoryName($outputPath)
     if (-not [string]::IsNullOrWhiteSpace($directory)) {
         New-Item -ItemType Directory -Force -Path $directory | Out-Null
@@ -69,13 +78,16 @@ if ($jobId.Length -gt 48) { $jobId = $jobId.Substring(0, 48) }
 $prepareScript = Join-Path $PSScriptRoot 'prepare_geometry_cache.py'
 $runtimePath = Join-Path $PSScriptRoot 'cell_lct_cached_runtime.jsx'
 $runtimeResolver = Join-Path $PSScriptRoot 'resolve-illustrator.ps1'
-foreach ($required in @($prepareScript, $runtimePath, $runtimeResolver)) {
+$pythonResolver = Join-Path $PSScriptRoot 'resolve-python.ps1'
+foreach ($required in @($prepareScript, $runtimePath, $runtimeResolver, $pythonResolver)) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Missing required file: $required" }
 }
 . $runtimeResolver
+. $pythonResolver
+$pythonRuntime = Resolve-FesilentPython
 
 $prepareArguments = @(
-    '-3', '-X', 'utf8', $prepareScript,
+    '-X', 'utf8', $prepareScript,
     '--input', $inputPath,
     '--output-dir', $workPath,
     '--job-id', $jobId,
@@ -84,7 +96,7 @@ $prepareArguments = @(
     '--complex-point-threshold', $ComplexPointThreshold,
     '--max-batch-points', $MaxBatchPoints
 )
-$prepareOutput = & py @prepareArguments
+$prepareOutput = Invoke-FesilentPython -Runtime $pythonRuntime -Arguments $prepareArguments
 if ($LASTEXITCODE -ne 0) { throw "Geometry cache preparation failed: $prepareOutput" }
 
 $cachePath = Join-Path $workPath 'geometry-cache.json'
@@ -129,7 +141,7 @@ function Invoke-CachedRuntime([object]$illustrator, [object]$configuration) {
     return [string]$illustrator.DoJavaScript($bootstrap)
 }
 
-function Draw-Attribution([object]$illustrator, [string]$documentName) {
+function Draw-Attribution([object]$illustrator, [string]$documentName, [object]$placementTransform) {
     $configuration = [ordered]@{
         operation = 'drawAttribution'
         targetDocumentName = $documentName
@@ -140,6 +152,7 @@ function Draw-Attribution([object]$illustrator, [string]$documentName) {
         attributionFontFamily = 'Microsoft YaHei'
         attributionColor = @(96, 96, 96)
         targetLayerName = $TargetLayerName
+        placementTransform = $placementTransform
     }
     $result = Invoke-CachedRuntime $illustrator $configuration
     if (-not $result.StartsWith('OK|')) { throw "Attribution drawing failed: $result" }
@@ -151,6 +164,38 @@ function Read-ResultValue([string]$result, [string]$key) {
         if ($part.StartsWith("$key=")) { return $part.Substring($key.Length + 1) }
     }
     return $null
+}
+
+function ConvertFrom-InvariantDouble([string]$value) {
+    return [double]::Parse($value, [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Resolve-PlacementTransform([object]$illustrator, [string]$documentName) {
+    $configuration = [ordered]@{
+        operation = 'resolvePlacement'
+        targetDocumentName = $documentName
+        viewBox = @($cache.view_box)
+        placement = $Placement
+        maxWidthFraction = $MaxWidthFraction
+        maxHeightFraction = $MaxHeightFraction
+        targetLayerName = $TargetLayerName
+    }
+    $result = Invoke-CachedRuntime $illustrator $configuration
+    if (-not $result.StartsWith('OK|')) { throw "Placement transform resolution failed: $result" }
+    $rect = @((Read-ResultValue $result 'artboardRect') -split ',' | ForEach-Object { ConvertFrom-InvariantDouble $_ })
+    if ($rect.Count -ne 4) { throw 'Placement transform returned an invalid artboard rectangle.' }
+    return [ordered]@{
+        artboardIndex = [int](Read-ResultValue $result 'artboardIndex')
+        artboardRect = $rect
+        scale = ConvertFrom-InvariantDouble (Read-ResultValue $result 'scale')
+        originLeft = ConvertFrom-InvariantDouble (Read-ResultValue $result 'originLeft')
+        originTop = ConvertFrom-InvariantDouble (Read-ResultValue $result 'originTop')
+        viewBox = @($cache.view_box)
+        placement = $Placement
+        maxWidthFraction = $MaxWidthFraction
+        maxHeightFraction = $MaxHeightFraction
+        frozenAt = [DateTime]::UtcNow.ToString('o')
+    }
 }
 
 function Get-ExistingBatchGroups([object]$illustrator, [string]$documentName) {
@@ -199,14 +244,62 @@ function Save-AiCheckpoint([object]$illustrator, [string]$documentName) {
     return $(if ([string]::IsNullOrWhiteSpace($updatedName)) { $documentName } else { $updatedName })
 }
 
-function Export-FinalPng([object]$illustrator, [string]$documentName) {
+function Export-FinalPng([object]$illustrator, [string]$documentName, [string]$path) {
     $configuration = [ordered]@{
         operation = 'export'
         targetDocumentName = $documentName
-        outputPng = ($OutputPng -replace '\\', '/')
+        outputPng = ($path -replace '\\', '/')
     }
     $result = Invoke-CachedRuntime $illustrator $configuration
     if (-not $result.StartsWith('OK|')) { throw "Final PNG export failed: $result" }
+}
+
+function Export-CanonicalQa([object]$illustrator, [string]$canonicalCanvasPath, [string]$qaOutputPath) {
+    $canvas = Get-Content -Raw -LiteralPath $canonicalCanvasPath -Encoding UTF8 | ConvertFrom-Json
+    $width = [double]$canvas.width
+    $height = [double]$canvas.height
+    if ($width -le 0 -or $height -le 0) { throw 'Canonical QA canvas dimensions must be positive.' }
+    if ([math]::Abs([double]$cache.view_box[2] - $width) -gt 0.001 -or [math]::Abs([double]$cache.view_box[3] - $height) -gt 0.001) {
+        throw "Canonical QA canvas differs from SVG viewBox: canvas=${width}x${height}, viewBox=$($cache.view_box[2])x$($cache.view_box[3])."
+    }
+    $qaDocumentName = $null
+    $qaRootName = "CELL_LCT_CANONICAL_QA_$jobId"
+    try {
+        $createResult = Invoke-CachedRuntime $illustrator ([ordered]@{
+            operation = 'createQaDocument'; canonicalWidth = $width; canonicalHeight = $height
+        })
+        if (-not $createResult.StartsWith('OK|')) { throw "Canonical QA document creation failed: $createResult" }
+        $qaDocumentName = Read-ResultValue $createResult 'documentName'
+        $qaTransform = [ordered]@{
+            artboardIndex = 0; artboardRect = @(0, $height, $width, 0); scale = 1
+            originLeft = 0; originTop = $height
+        }
+        foreach ($batchState in $state.batches) {
+            $atoms = @()
+            foreach ($atomIndex in $batchState.atom_indices) { $atoms += $cache.atoms[[int]$atomIndex] }
+            $payload = [ordered]@{ viewBox = $cache.view_box; atoms = $atoms }
+            [IO.File]::WriteAllText($batchPayloadPath, (ConvertTo-JsJson $payload), [Text.UTF8Encoding]::new($false))
+            $drawResult = Invoke-CachedRuntime $illustrator ([ordered]@{
+                operation = 'draw'; batchJsonPath = ($batchPayloadPath -replace '\\', '/')
+                targetDocumentName = $qaDocumentName; rootGroupName = $qaRootName
+                batchGroupName = [string]$batchState.group_name; attributionGroupName = 'CELL_LCT_QA_NO_ATTRIBUTION'
+                delayMs = 0; targetLayerName = ''; placementTransform = $qaTransform
+            })
+            if (-not $drawResult.StartsWith('OK|')) { throw "Canonical QA batch failed: $drawResult" }
+        }
+        $exportResult = Invoke-CachedRuntime $illustrator ([ordered]@{
+            operation = 'exportAndCloseQa'; targetDocumentName = $qaDocumentName
+            rootGroupName = $qaRootName; outputPng = ($qaOutputPath -replace '\\', '/')
+        })
+        if (-not $exportResult.StartsWith('OK|')) { throw "Canonical QA export failed: $exportResult" }
+        $qaDocumentName = $null
+    } finally {
+        if (-not [string]::IsNullOrWhiteSpace($qaDocumentName)) {
+            try {
+                Invoke-CachedRuntime $illustrator ([ordered]@{ operation = 'closeQa'; targetDocumentName = $qaDocumentName }) | Out-Null
+            } catch {}
+        }
+    }
 }
 
 function Normalize-RootStackAndRemoveOrphans([object]$illustrator, [string]$documentName) {
@@ -351,7 +444,11 @@ try {
     $targetDocumentName = [string]$illustrator.ActiveDocument.Name
     # The requested live attribution is the first visible object for every
     # drawing job. The runtime call is idempotent, so resume never duplicates it.
-    Draw-Attribution $illustrator $targetDocumentName | Out-Null
+    if ($null -eq $state.placement_transform) {
+        $state.placement_transform = Resolve-PlacementTransform $illustrator $targetDocumentName
+        Save-State $state
+    }
+    Draw-Attribution $illustrator $targetDocumentName $state.placement_transform | Out-Null
     $existingGroups = @(Get-ExistingBatchGroups $illustrator $targetDocumentName)
     $lastCheckpoint = [DateTime]::UtcNow
     $hasCheckpoint = Test-Path -LiteralPath $OutputAi
@@ -393,6 +490,7 @@ try {
             maxHeightFraction = $MaxHeightFraction
             delayMs = $DelayMs
             targetLayerName = $TargetLayerName
+            placementTransform = $state.placement_transform
         }
         $result = $null
         for ($sessionAttempt = 1; $sessionAttempt -le $InSessionRetryLimit; $sessionAttempt++) {
@@ -434,12 +532,17 @@ try {
     Normalize-RootStackAndRemoveOrphans $illustrator $targetDocumentName
     Assert-CompleteArtwork $illustrator $targetDocumentName
     $targetDocumentName = Save-AiCheckpoint $illustrator $targetDocumentName
-    Export-FinalPng $illustrator $targetDocumentName
+    if ([string]::IsNullOrWhiteSpace($CanonicalCanvas)) {
+        Export-FinalPng $illustrator $targetDocumentName $OutputPng
+    } else {
+        Export-FinalPng $illustrator $targetDocumentName $TargetPreview
+        Export-CanonicalQa $illustrator $CanonicalCanvas $OutputPng
+    }
     if (-not (Test-Path -LiteralPath $OutputAi) -or -not (Test-Path -LiteralPath $OutputPng)) {
         throw 'QA_FAILED|The expected AI or final PNG file is missing.'
     }
     $mode = if ($continued) { 'continued' } else { 'fresh' }
-    Write-Output "CELL_LCT_COMPLETE|cache=$cachePath|ai=$OutputAi|png=$OutputPng|batches=$completedCount/$($state.batches.Count)|mode=$mode|illustrator_window_untouched=true"
+    Write-Output "CELL_LCT_COMPLETE|cache=$cachePath|ai=$OutputAi|png=$OutputPng|target_preview=$TargetPreview|batches=$completedCount/$($state.batches.Count)|mode=$mode|illustrator_window_untouched=true"
 } finally {
     if (Test-Path -LiteralPath $batchPayloadPath) {
         Remove-Item -LiteralPath $batchPayloadPath -Force -ErrorAction SilentlyContinue

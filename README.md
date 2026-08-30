@@ -108,7 +108,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_from_image.ps1 `
   -Mode auto
 ```
 
-文字清单和语义对象清单必须来自本次目标图。没有文字时应使用空文字清单，不能复用其他图片的标签。
+文字清单和语义对象清单必须来自本次目标图。没有文字时应使用空文字清单，不能复用其他图片的标签。schema 2.0 的每个文字项必须明确填写 `coordinate_space`；候选去字图必须与原图尺寸完全一致。
 
 ## 输出与验收
 
@@ -118,8 +118,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_from_image.ps1 `
 - Canonical 尺寸预览 PNG
 - `semantic-scene.json`
 - `playback-plan.json`
-- 文字、字体和 glyph 校验结果
-- SSIM、边缘召回率、CIEDE2000 和可选 LPIPS 报告
+- 文字、glyph 预检和 Illustrator `app.textFonts` 最终字体校验结果
+- 灰度/RGB SSIM、边缘召回率/精确率/F1、CIEDE2000、语义分区和可选 LPIPS 报告
+- 代表性语义对象隐藏测试及区域外误伤报告
 
 Skill 会保持源图宽高、长宽比和坐标系，不重新裁切。若硬性不变量或设定的质量阈值未通过，任务会明确返回失败，不会静默降级。
 

@@ -8,14 +8,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $requirements = Join-Path $PSScriptRoot 'requirements.txt'
+$pythonResolver = Join-Path $PSScriptRoot 'resolve-python.ps1'
+. $pythonResolver
+$pythonRuntime = Resolve-FesilentPython
 
-if (Get-Command py -ErrorAction SilentlyContinue) {
-    & py -3 -m pip install --disable-pip-version-check -r $requirements
-} elseif (Get-Command python -ErrorAction SilentlyContinue) {
-    & python -m pip install --disable-pip-version-check -r $requirements
-} else {
-    throw 'Python 3.11 or newer is required.'
-}
+Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-m', 'pip', 'install', '--disable-pip-version-check', '-r', $requirements)
 
 if ($LASTEXITCODE -ne 0) { throw 'Local dependency installation failed.' }
 

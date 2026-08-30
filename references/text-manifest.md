@@ -38,9 +38,11 @@ Use UTF-8 JSON. The manifest belongs to one canonical source and must not reuse 
 
 ## Frame fields
 
-Required per entry: unique SVG-compatible `id`, literal `content`, baseline anchor `x/y`, and a tight `bbox` or `glyph_boxes` for deterministic masking. Record `coordinate_space` as `pixel` or `normalized`; normalized coordinates are fractions of canonical width/height.
+Required per schema 2.0 entry: unique SVG-compatible `id`, literal `content`, baseline anchor `x/y`, a tight `bbox` or `glyph_boxes` for deterministic masking, and an explicit `coordinate_space`. Use `pixel` or `normalized`; normalized coordinates are fractions of canonical width/height. Missing `coordinate_space` is fatal in schema 2.0. Legacy schema 1.0 entries without it are interpreted as `pixel` only for backward compatibility.
 
 Also record font family/style, size, fill/stroke, opacity, rotation, alignment/anchor, parent/layer, z-index, and paint order when available. `inpaint_padding` may extend a tight mask by a small number of pixels.
+
+`font_size_space` is optional and accepts `pixel` or `normalized`. It defaults to `pixel`; set it to `normalized` only when `font_size` is a fraction of canonical canvas height.
 
 ## Text runs
 

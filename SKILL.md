@@ -34,7 +34,7 @@ Read [references/workflow.md](references/workflow.md), [references/workflow-spec
 1. Preserve the untouched source. Run `prepare_reference.py` immediately to record source dimensions, EXIF orientation, DPI, ICC metadata, file SHA-256, and decoded canonical RGBA hash.
 2. Keep `width`, `height`, and `viewBox` mapped to this immutable canvas throughout cleanup, tracing, Illustrator playback, and QA. Do not crop, distort, or change aspect ratio.
 3. Create a versioned text manifest from this target only. An image with no text receives an empty manifest.
-4. Convert visible text regions to glyph-level or tight region masks. Any cleanup candidate may affect pixels only inside that mask; require exact canonical RGBA equality outside it.
+4. Convert visible text regions to glyph-level or tight region masks. Any cleanup candidate must already equal the canonical dimensions, may affect pixels only inside that mask, and must preserve exact canonical RGBA equality outside it. Never resize a candidate to fit.
 5. Treat hidden content under text as unknown. Inpaint is an estimate; restore occluded chemical bonds or connectors by explicit structural rules or user-approved reconstruction, never by claiming recovered pixels are original.
 
 ## Mode routing
@@ -43,7 +43,7 @@ Run `route_mode.py` with `auto` unless the user explicitly selects a mode. Use l
 
 ### flat-science
 
-Use `vectorize_local.py`, restore live text in the Master SVG, parse once with `prepare_geometry_cache.py`, and play 20–50 consecutive atoms per ordinary batch through one Illustrator connection. This mode supports solid fills/strokes and ordinary path opacity. It is not a high-fidelity watercolor renderer.
+Use `vectorize_local.py`, restore live text in the Master SVG, parse once with `prepare_geometry_cache.py`, and play 20–50 consecutive atoms per ordinary batch through one Illustrator connection. Freeze the target artboard index, rectangle, scale, and origin before the first batch; resume must reuse them and fail if the artboard changed. This mode supports solid fills/strokes and ordinary path opacity. It is not a high-fidelity watercolor renderer.
 
 ### reference-fidelity
 
@@ -61,7 +61,8 @@ Only physically group appearance-atomic nodes that are consecutive in paint orde
 
 ## Text contract
 
-- Validate text count, literal content, coordinates, font/style, and glyph coverage before Illustrator playback. Missing fonts or glyphs are fatal; never substitute tofu or an unapproved fallback.
+- Require `coordinate_space` in schema 2.0 manifests. Legacy schema 1.0 without it means `pixel`; masking and insertion must use the same validated contract.
+- Validate text count, literal content, coordinates, font/style, and glyph coverage before Illustrator playback. File-system scanning is a fast glyph preflight; `app.textFonts` in the already-open Illustrator instance is the final font authority. Missing fonts or glyphs are fatal; never substitute tofu or an unapproved fallback.
 - Store editable `TextFrame` entries with `runs[]` for mixed font, size, color, tracking, horizontal/vertical scale, and `baselineShift`.
 - Validate chemical subscripts/superscripts, Greek letters, and scientific symbols individually.
 - Insert text at canonical coordinates and recorded paint order. Never trace normal text or convert it to outlines.
@@ -100,8 +101,8 @@ Do not report success until:
 - existing target artwork is unchanged;
 - the final AI is saved and a temporary canonical-size QA document/board was exported independently;
 - semantic assignment has 100% coverage and unique non-shared ownership; physical grouping preserves the canonical render;
-- selecting or hiding a representative semantic object changes only its declared mask/bbox region;
-- dimensions match exactly and the calibrated SSIM, edge recall, CIEDE2000, and optional LPIPS gates pass;
+- an automatic hide test in a disposable native-cache document proves that a representative semantic object changes only its declared mask/bbox region;
+- dimensions match exactly and the calibrated grayscale/RGB SSIM, edge recall/precision/F1, CIEDE2000, regional, and optional LPIPS gates pass;
 - failures are reported as failures, never silently downgraded from `reference-fidelity` to `flat-science`.
 
 Use sequential names `shibielujing1`, `shibielujing2`, ... for every job with `allocate_shibielujing_name.py`.

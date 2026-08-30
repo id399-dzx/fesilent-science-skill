@@ -14,6 +14,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
+from text_manifest_contract import normalize_text_manifest
+
 SUBSCRIPT_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎", "0123456789+-=()")
 SUPERSCRIPT_MAP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾", "0123456789+-=()")
 SUBSCRIPT_CHARS = set("₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎")
@@ -62,11 +64,7 @@ def load_manifest(path: Path | None) -> tuple[dict, str | None]:
     if path is None:
         return {"schema_version": "2.0", "text_elements": []}, None
     payload = path.read_bytes()
-    manifest = json.loads(payload.decode("utf-8-sig"))
-    if manifest.get("schema_version") not in {"1.0", "2.0"}:
-        raise ValueError("text manifest schema_version must be 1.0 or 2.0")
-    if not isinstance(manifest.get("text_elements"), list):
-        raise ValueError("text_elements must be an array")
+    manifest = normalize_text_manifest(json.loads(payload.decode("utf-8-sig")))
     return manifest, sha256_bytes(payload)
 
 
@@ -159,7 +157,10 @@ def load_candidate(path: Path, size: tuple[int, int]) -> np.ndarray:
     with Image.open(path) as image:
         candidate = ImageOps.exif_transpose(image).convert("RGBA")
         if candidate.size != size:
-            candidate = candidate.resize(size, Image.Resampling.LANCZOS)
+            raise ValueError(
+                "candidate-cleaned dimensions must match the canonical canvas exactly: "
+                f"candidate={candidate.size[0]}x{candidate.size[1]}, canonical={size[0]}x{size[1]}"
+            )
         return np.asarray(candidate, dtype=np.uint8)
 
 

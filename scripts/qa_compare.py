@@ -17,9 +17,9 @@ def load_rgba(path: Path) -> np.ndarray:
         return np.asarray(image.convert("RGBA"), dtype=np.uint8)
 
 
-def ssim_gray(a: np.ndarray, b: np.ndarray) -> float:
-    a_gray = cv2.cvtColor(a[:, :, :3], cv2.COLOR_RGB2GRAY).astype(np.float64)
-    b_gray = cv2.cvtColor(b[:, :, :3], cv2.COLOR_RGB2GRAY).astype(np.float64)
+def ssim_channel(a_gray: np.ndarray, b_gray: np.ndarray, mask: np.ndarray | None = None) -> float:
+    a_gray = a_gray.astype(np.float64)
+    b_gray = b_gray.astype(np.float64)
     c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
     mu_a = cv2.GaussianBlur(a_gray, (11, 11), 1.5)
     mu_b = cv2.GaussianBlur(b_gray, (11, 11), 1.5)
@@ -27,27 +27,42 @@ def ssim_gray(a: np.ndarray, b: np.ndarray) -> float:
     sigma_b = cv2.GaussianBlur(b_gray * b_gray, (11, 11), 1.5) - mu_b * mu_b
     sigma_ab = cv2.GaussianBlur(a_gray * b_gray, (11, 11), 1.5) - mu_a * mu_b
     score = ((2 * mu_a * mu_b + c1) * (2 * sigma_ab + c2)) / ((mu_a * mu_a + mu_b * mu_b + c1) * (sigma_a + sigma_b + c2))
-    return float(np.mean(score))
+    values = score[mask] if mask is not None else score.reshape(-1)
+    return float(np.mean(values)) if values.size else 1.0
 
 
-def edge_recall(reference: np.ndarray, candidate: np.ndarray) -> float:
+def ssim_gray(a: np.ndarray, b: np.ndarray, mask: np.ndarray | None = None) -> float:
+    return ssim_channel(cv2.cvtColor(a[:, :, :3], cv2.COLOR_RGB2GRAY), cv2.cvtColor(b[:, :, :3], cv2.COLOR_RGB2GRAY), mask)
+
+
+def ssim_rgb(a: np.ndarray, b: np.ndarray, mask: np.ndarray | None = None) -> float:
+    return float(np.mean([ssim_channel(a[:, :, channel], b[:, :, channel], mask) for channel in range(3)]))
+
+
+def edge_metrics(reference: np.ndarray, candidate: np.ndarray, mask: np.ndarray | None = None) -> tuple[float, float, float]:
     ref = cv2.Canny(cv2.cvtColor(reference[:, :, :3], cv2.COLOR_RGB2GRAY), 80, 160)
     got = cv2.Canny(cv2.cvtColor(candidate[:, :, :3], cv2.COLOR_RGB2GRAY), 80, 160)
+    if mask is not None:
+        ref = np.where(mask, ref, 0).astype(np.uint8)
+        got = np.where(mask, got, 0).astype(np.uint8)
     ref_count = int(np.count_nonzero(ref))
-    if ref_count == 0:
-        return 1.0 if not np.any(got) else 0.0
-    dilated = cv2.dilate(got, np.ones((3, 3), np.uint8), iterations=1)
-    return float(np.count_nonzero((ref > 0) & (dilated > 0)) / ref_count)
+    got_count = int(np.count_nonzero(got))
+    kernel = np.ones((3, 3), np.uint8)
+    recall = 1.0 if ref_count == 0 and got_count == 0 else (0.0 if ref_count == 0 else float(np.count_nonzero((ref > 0) & (cv2.dilate(got, kernel, iterations=1) > 0)) / ref_count))
+    precision = 1.0 if got_count == 0 and ref_count == 0 else (0.0 if got_count == 0 else float(np.count_nonzero((got > 0) & (cv2.dilate(ref, kernel, iterations=1) > 0)) / got_count))
+    f1 = 0.0 if precision + recall == 0 else 2.0 * precision * recall / (precision + recall)
+    return recall, precision, f1
 
 
-def delta_e76(reference: np.ndarray, candidate: np.ndarray) -> tuple[float, float]:
+def delta_e76(reference: np.ndarray, candidate: np.ndarray, mask: np.ndarray | None = None) -> tuple[float, float]:
     ref_lab = cv2.cvtColor(reference[:, :, :3], cv2.COLOR_RGB2LAB).astype(np.float32)
     got_lab = cv2.cvtColor(candidate[:, :, :3], cv2.COLOR_RGB2LAB).astype(np.float32)
     delta = np.linalg.norm(ref_lab - got_lab, axis=2)
-    return float(np.mean(delta)), float(np.percentile(delta, 95))
+    values = delta[mask] if mask is not None else delta.reshape(-1)
+    return (float(np.mean(values)), float(np.percentile(values, 95))) if values.size else (0.0, 0.0)
 
 
-def delta_e2000(reference: np.ndarray, candidate: np.ndarray) -> tuple[float, float]:
+def delta_e2000(reference: np.ndarray, candidate: np.ndarray, mask: np.ndarray | None = None) -> tuple[float, float]:
     """Return mean and p95 CIEDE2000 using OpenCV's D65 Lab conversion."""
     ref_bgr = cv2.cvtColor(reference[:, :, :3], cv2.COLOR_RGB2BGR).astype(np.float32) / 255.0
     got_bgr = cv2.cvtColor(candidate[:, :, :3], cv2.COLOR_RGB2BGR).astype(np.float32) / 255.0
@@ -102,7 +117,53 @@ def delta_e2000(reference: np.ndarray, candidate: np.ndarray) -> tuple[float, fl
         + (delta_hp / s_h) ** 2
         + r_t * (delta_cp / s_c) * (delta_hp / s_h)
     )
-    return float(np.mean(de)), float(np.percentile(de, 95))
+    values = de[mask] if mask is not None else de.reshape(-1)
+    return (float(np.mean(values)), float(np.percentile(values, 95))) if values.size else (0.0, 0.0)
+
+
+def measure(reference: np.ndarray, rendered: np.ndarray, mask: np.ndarray | None = None) -> dict:
+    mean_delta, p95_delta = delta_e76(reference, rendered, mask)
+    mean_delta_2000, p95_delta_2000 = delta_e2000(reference, rendered, mask)
+    recall, precision, f1 = edge_metrics(reference, rendered, mask)
+    return {
+        "ssim": ssim_gray(reference, rendered, mask),
+        "ssim_rgb": ssim_rgb(reference, rendered, mask),
+        "edge_recall": recall,
+        "edge_precision": precision,
+        "edge_f1": f1,
+        "delta_e76_mean": mean_delta,
+        "delta_e76_p95": p95_delta,
+        "delta_e2000_mean": mean_delta_2000,
+        "delta_e2000_p95": p95_delta_2000,
+    }
+
+
+def region_masks(scene_path: Path, shape: tuple[int, int]) -> list[tuple[dict, np.ndarray, str]]:
+    scene = json.loads(scene_path.resolve().read_text(encoding="utf-8-sig"))
+    manifest_root = Path(scene["semantic_manifest"]).resolve().parent if scene.get("semantic_manifest") else scene_path.resolve().parent
+    height, width = shape
+    result: list[tuple[dict, np.ndarray, str]] = []
+    for item in scene.get("objects") or []:
+        mask = np.zeros((height, width), dtype=bool)
+        source = "bbox"
+        mask_ref = item.get("mask_ref")
+        if mask_ref:
+            path = (manifest_root / str(mask_ref)).resolve()
+            loaded = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_GRAYSCALE) if path.exists() else None
+            if loaded is not None and loaded.shape == mask.shape:
+                mask = loaded > 0
+                source = "mask"
+        if not np.any(mask):
+            bbox = item.get("bbox") or []
+            if len(bbox) != 4:
+                continue
+            x, y, box_width, box_height = (int(round(float(value))) for value in bbox)
+            x0, y0, x1, y1 = max(0, x), max(0, y), min(width, x + box_width), min(height, y + box_height)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            mask[y0:y1, x0:x1] = True
+        result.append((item, mask, source))
+    return result
 
 
 def main() -> int:
@@ -111,6 +172,7 @@ def main() -> int:
     parser.add_argument("--render", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--thresholds", type=Path)
+    parser.add_argument("--regions", type=Path, help="semantic-scene.json used for per-object metrics")
     args = parser.parse_args()
     reference = load_rgba(args.reference.resolve())
     rendered = load_rgba(args.render.resolve())
@@ -127,16 +189,14 @@ def main() -> int:
         "lpips_status": "optional-runtime-not-installed",
     }
     if dimensions_equal:
-        mean_delta, p95_delta = delta_e76(reference, rendered)
-        mean_delta_2000, p95_delta_2000 = delta_e2000(reference, rendered)
-        report["metrics"] = {
-            "ssim": ssim_gray(reference, rendered),
-            "edge_recall": edge_recall(reference, rendered),
-            "delta_e76_mean": mean_delta,
-            "delta_e76_p95": p95_delta,
-            "delta_e2000_mean": mean_delta_2000,
-            "delta_e2000_p95": p95_delta_2000,
-        }
+        report["metrics"] = measure(reference, rendered)
+        if args.regions:
+            report["regions_source"] = str(args.regions.resolve())
+            report["regions"] = [{
+                "id": item.get("id"), "name": item.get("name"), "type": item.get("type"),
+                "region_source": source, "pixel_count": int(np.count_nonzero(mask)),
+                "metrics": measure(reference, rendered, mask),
+            } for item, mask, source in region_masks(args.regions, reference.shape[:2])]
     else:
         report["metrics"] = None
 
@@ -148,6 +208,12 @@ def main() -> int:
             checks["ssim"] = metrics.get("ssim", -1) >= float(thresholds["ssim_min"])
         if "edge_recall_min" in thresholds:
             checks["edge_recall"] = metrics.get("edge_recall", -1) >= float(thresholds["edge_recall_min"])
+        if "edge_precision_min" in thresholds:
+            checks["edge_precision"] = metrics.get("edge_precision", -1) >= float(thresholds["edge_precision_min"])
+        if "edge_f1_min" in thresholds:
+            checks["edge_f1"] = metrics.get("edge_f1", -1) >= float(thresholds["edge_f1_min"])
+        if "ssim_rgb_min" in thresholds:
+            checks["ssim_rgb"] = metrics.get("ssim_rgb", -1) >= float(thresholds["ssim_rgb_min"])
         if "delta_e76_mean_max" in thresholds:
             checks["delta_e76_mean"] = metrics.get("delta_e76_mean", float("inf")) <= float(thresholds["delta_e76_mean_max"])
         if "delta_e2000_mean_max" in thresholds:

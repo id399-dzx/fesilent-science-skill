@@ -16,10 +16,10 @@ from xml.etree import ElementTree as ET
 
 
 VECTOR_TAGS = {
-    "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "use"
+    "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text"
 }
 RASTER_TAGS = {"image"}
-FORBIDDEN_TAGS = {"foreignObject", "script"}
+FORBIDDEN_TAGS = {"foreignObject", "script", "use"}
 NUMBER_RE = re.compile(r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?")
 NONFINITE_RE = re.compile(r"(?:^|[^A-Za-z])(?:nan|[-+]?inf(?:inity)?)(?:$|[^A-Za-z])", re.I)
 HREF_NAMES = {"href", "{http://www.w3.org/1999/xlink}href"}

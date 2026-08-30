@@ -722,6 +722,7 @@ def prepare(input_svg: Path, output_dir: Path, job_id: str, min_size: int, max_s
             and cache.get("max_batch_points") == max_points
             and state.get("cache_sha256") == sha256_file(cache_path)
             and state.get("playback_plan_sha256") == sha256_file(plan_path)
+            and state.get("schema_version") == 5
             and plan.get("schema_version") == "1.0"
         )
         if not compatible:
@@ -764,7 +765,7 @@ def prepare(input_svg: Path, output_dir: Path, job_id: str, min_size: int, max_s
     write_json_atomic(plan_path, plan)
     plan_hash = sha256_file(plan_path)
     state = {
-        "schema_version": 4,
+        "schema_version": 5,
         "created_at": utc_now(),
         "updated_at": utc_now(),
         "source_svg": str(input_svg),
@@ -775,6 +776,7 @@ def prepare(input_svg: Path, output_dir: Path, job_id: str, min_size: int, max_s
         "playback_plan_sha256": plan_hash,
         "job_id": job_id,
         "root_group_name": f"CELL_LCT_CACHE_JOB_{job_id}",
+        "placement_transform": None,
         "total_atoms": len(atoms),
         "batches": [
             {

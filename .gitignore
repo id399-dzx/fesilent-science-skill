@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.tmp
+*.log
+.pytest_cache/
+.DS_Store
+Thumbs.db
+shibielujing*/
+*.ai
+*-native-index.json
+*-native-playback.json
+*-playback-plan.json
+*-qa-report.json
+*-font-report.json
+

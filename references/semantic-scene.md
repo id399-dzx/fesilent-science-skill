@@ -83,5 +83,5 @@ Supported actions are `List`, `Select`, `Hide`, `Show`, `Lock`, `Unlock`, and `M
 - coverage is exactly 1.0;
 - each non-shared render node has one owner;
 - physical grouping canonical QA passes or falls back to logical-only mode;
-- a representative hide/move edit has an observable effect inside the declared mask/bbox and collateral change below the calibrated limit;
+- an automatic representative hide edit in a disposable native-cache document has an observable effect inside the declared mask/bbox and collateral change below the calibrated limit;
 - technical transfer batch names are absent from the final user-facing content group.

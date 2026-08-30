@@ -1,5 +1,5 @@
 {
-  "release": "2.1.0-local",
+  "release": "2.2.0-local",
   "platform": {
     "os": "Windows 10 or 11 x64",
     "powershell": ">=5.1",
@@ -22,6 +22,7 @@
   "runtimeContracts": {
     "modes": ["auto", "flat-science", "reference-fidelity"],
     "flatGeometryCacheSchema": 4,
+    "flatPlaybackStateSchema": 5,
     "nativeCacheSchema": "2.0",
     "semanticSceneSchema": "1.0",
     "playbackPlanSchema": "1.0",
@@ -32,7 +33,8 @@
     "illustratorConnections": 1,
     "pathRecognition": "local-only",
     "referenceFidelityEngine": "Illustrator High Fidelity Photo Image Trace + Expand",
-    "qaMetrics": ["SSIM", "edge-recall", "CIEDE2000", "LPIPS-optional"],
+    "routingProfile": "profiles/routing.json",
+    "qaMetrics": ["SSIM-gray", "SSIM-RGB", "edge-recall", "edge-precision", "edge-F1", "CIEDE2000", "LPIPS-optional", "semantic-regions"],
     "semanticContracts": ["coverage=1.0", "unique-non-shared-membership", "paint-order-independent-from-batches", "canonical-grouping-gate", "edit-locality-QA"],
     "firstVisibleAttribution": "小红书：费思量"
   },

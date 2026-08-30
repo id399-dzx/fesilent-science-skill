@@ -10,6 +10,7 @@
     if (!handle.open("r")) fail("Cannot open file: " + path);
     var value = handle.read();
     handle.close();
+    if (value.length && value.charCodeAt(0) === 65279) value = value.substring(1);
     return value;
   }
   function writeText(path, value) {
@@ -19,7 +20,55 @@
     handle.write(value);
     handle.close();
   }
-  function jsonParse(value) { return eval("(" + value + ")"); }
+  function jsonParse(source) {
+    var text = String(source), index = 0;
+    function error(message) { throw new Error("Invalid JSON at " + index + ": " + message); }
+    function space() { while (index < text.length && /[\x20\x09\x0a\x0d]/.test(text.charAt(index))) index += 1; }
+    function stringValue() {
+      var result = "", character, escape, hex;
+      if (text.charAt(index) !== '"') error("expected string");
+      index += 1;
+      while (index < text.length) {
+        character = text.charAt(index++);
+        if (character === '"') return result;
+        if (character === "\\") {
+          if (index >= text.length) error("unterminated escape");
+          escape = text.charAt(index++);
+          if (escape === '"' || escape === "\\" || escape === "/") result += escape;
+          else if (escape === "b") result += "\b";
+          else if (escape === "f") result += "\f";
+          else if (escape === "n") result += "\n";
+          else if (escape === "r") result += "\r";
+          else if (escape === "t") result += "\t";
+          else if (escape === "u") { hex = text.substr(index, 4); if (!/^[0-9a-fA-F]{4}$/.test(hex)) error("invalid unicode escape"); result += String.fromCharCode(parseInt(hex, 16)); index += 4; }
+          else error("invalid escape");
+        } else { if (character.charCodeAt(0) < 32) error("control character in string"); result += character; }
+      }
+      error("unterminated string");
+    }
+    function value() {
+      space(); var character = text.charAt(index), result, key, start, numberText;
+      if (character === '"') return stringValue();
+      if (character === "{") {
+        result = {}; index += 1; space(); if (text.charAt(index) === "}") { index += 1; return result; }
+        while (true) { space(); key = stringValue(); space(); if (text.charAt(index++) !== ":") error("expected colon"); result[key] = value(); space(); character = text.charAt(index++); if (character === "}") return result; if (character !== ",") error("expected comma or object end"); }
+      }
+      if (character === "[") {
+        result = []; index += 1; space(); if (text.charAt(index) === "]") { index += 1; return result; }
+        while (true) { result.push(value()); space(); character = text.charAt(index++); if (character === "]") return result; if (character !== ",") error("expected comma or array end"); }
+      }
+      if (text.substr(index, 4) === "true") { index += 4; return true; }
+      if (text.substr(index, 5) === "false") { index += 5; return false; }
+      if (text.substr(index, 4) === "null") { index += 4; return null; }
+      start = index; if (text.charAt(index) === "-") index += 1;
+      if (text.charAt(index) === "0") index += 1;
+      else { if (!/[1-9]/.test(text.charAt(index))) error("expected value"); while (/[0-9]/.test(text.charAt(index))) index += 1; }
+      if (text.charAt(index) === ".") { index += 1; if (!/[0-9]/.test(text.charAt(index))) error("invalid number"); while (/[0-9]/.test(text.charAt(index))) index += 1; }
+      if (/e/i.test(text.charAt(index))) { index += 1; if (/[+-]/.test(text.charAt(index))) index += 1; if (!/[0-9]/.test(text.charAt(index))) error("invalid exponent"); while (/[0-9]/.test(text.charAt(index))) index += 1; }
+      numberText = text.substring(start, index); result = Number(numberText); if (!isFinite(result)) error("invalid number"); return result;
+    }
+    var result = value(); space(); if (index !== text.length) error("trailing content"); return result;
+  }
   function jsonQuote(value) {
     var text = String(value);
     var result = '"';
@@ -462,6 +511,27 @@
     }
     return organizeContainer(source.root, source.root, scene);
   }
+  function semanticId(item) {
+    try {
+      if (!item.note) return "";
+      var metadata = jsonParse(item.note);
+      return metadata && metadata.semantic_object_id ? String(metadata.semantic_object_id) : "";
+    } catch (ignoredMetadata) { return ""; }
+  }
+  function hideSemanticObject(container, requestedId) {
+    var children = directChildren(container);
+    var hidden = 0;
+    for (var index = 0; index < children.length; index += 1) {
+      var child = children[index];
+      if (semanticId(child) === requestedId) {
+        child.hidden = true;
+        hidden += 1;
+      } else if (child.typename === "GroupItem") {
+        hidden += hideSemanticObject(child, requestedId);
+      }
+    }
+    return hidden;
+  }
   function playback(source, targetDocument, canvas, scene, plan) {
     targetDocument.activate();
     var layer = targetDocument.activeLayer;
@@ -531,6 +601,20 @@
       sourceDocument.close(SaveOptions.DONOTSAVECHANGES);
       sourceDocument = null;
       return "OK|operation=semantic-qa|organized=" + organized;
+    }
+    if (operation === "semantic-edit-qa") {
+      var editSource = openNativeCache(canvas);
+      sourceDocument = editSource.document;
+      var editScene = parseJson(config.semanticScene);
+      organizeSourceForQa(editSource, editScene);
+      var requestedSemanticId = String(config.semanticEditObjectId || "");
+      if (!requestedSemanticId) fail("semanticEditObjectId is required");
+      var hiddenCount = hideSemanticObject(editSource.root, requestedSemanticId);
+      if (hiddenCount < 1) fail("No native object matched semanticEditObjectId: " + requestedSemanticId);
+      exportPng(sourceDocument, config.semanticEditQaPng);
+      sourceDocument.close(SaveOptions.DONOTSAVECHANGES);
+      sourceDocument = null;
+      return "OK|operation=semantic-edit-qa|semantic_object_id=" + requestedSemanticId + "|hidden=" + hiddenCount;
     }
     if (operation !== "playback") fail("Unknown reference-fidelity operation: " + operation);
     if (app.documents.length < 1) fail("An open Illustrator target document is required");

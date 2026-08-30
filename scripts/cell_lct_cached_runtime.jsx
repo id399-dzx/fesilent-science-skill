@@ -5,6 +5,80 @@
 
   var config = CELL_LCT_CACHED_CONFIG;
 
+  function strictJsonParse(source) {
+    var text = String(source), index = 0;
+    function error(message) { throw new Error("Invalid JSON at " + index + ": " + message); }
+    function space() { while (index < text.length && /[\x20\x09\x0a\x0d]/.test(text.charAt(index))) index += 1; }
+    function stringValue() {
+      var result = "", character, escape, hex;
+      if (text.charAt(index) !== '"') error("expected string");
+      index += 1;
+      while (index < text.length) {
+        character = text.charAt(index++);
+        if (character === '"') return result;
+        if (character === "\\") {
+          if (index >= text.length) error("unterminated escape");
+          escape = text.charAt(index++);
+          if (escape === '"' || escape === "\\" || escape === "/") result += escape;
+          else if (escape === "b") result += "\b";
+          else if (escape === "f") result += "\f";
+          else if (escape === "n") result += "\n";
+          else if (escape === "r") result += "\r";
+          else if (escape === "t") result += "\t";
+          else if (escape === "u") {
+            hex = text.substr(index, 4);
+            if (!/^[0-9a-fA-F]{4}$/.test(hex)) error("invalid unicode escape");
+            result += String.fromCharCode(parseInt(hex, 16)); index += 4;
+          } else error("invalid escape");
+        } else {
+          if (character.charCodeAt(0) < 32) error("control character in string");
+          result += character;
+        }
+      }
+      error("unterminated string");
+    }
+    function value() {
+      space();
+      var character = text.charAt(index), result, key, numberText, start;
+      if (character === '"') return stringValue();
+      if (character === "{") {
+        result = {}; index += 1; space();
+        if (text.charAt(index) === "}") { index += 1; return result; }
+        while (true) {
+          space(); key = stringValue(); space();
+          if (text.charAt(index++) !== ":") error("expected colon");
+          result[key] = value(); space(); character = text.charAt(index++);
+          if (character === "}") return result;
+          if (character !== ",") error("expected comma or object end");
+        }
+      }
+      if (character === "[") {
+        result = []; index += 1; space();
+        if (text.charAt(index) === "]") { index += 1; return result; }
+        while (true) {
+          result.push(value()); space(); character = text.charAt(index++);
+          if (character === "]") return result;
+          if (character !== ",") error("expected comma or array end");
+        }
+      }
+      if (text.substr(index, 4) === "true") { index += 4; return true; }
+      if (text.substr(index, 5) === "false") { index += 5; return false; }
+      if (text.substr(index, 4) === "null") { index += 4; return null; }
+      start = index;
+      if (text.charAt(index) === "-") index += 1;
+      if (text.charAt(index) === "0") index += 1;
+      else { if (!/[1-9]/.test(text.charAt(index))) error("expected value"); while (/[0-9]/.test(text.charAt(index))) index += 1; }
+      if (text.charAt(index) === ".") { index += 1; if (!/[0-9]/.test(text.charAt(index))) error("invalid number"); while (/[0-9]/.test(text.charAt(index))) index += 1; }
+      if (/e/i.test(text.charAt(index))) { index += 1; if (/[+-]/.test(text.charAt(index))) index += 1; if (!/[0-9]/.test(text.charAt(index))) error("invalid exponent"); while (/[0-9]/.test(text.charAt(index))) index += 1; }
+      numberText = text.substring(start, index); result = Number(numberText);
+      if (!isFinite(result)) error("invalid number");
+      return result;
+    }
+    var result = value(); space();
+    if (index !== text.length) error("trailing content");
+    return result;
+  }
+
   function readJson(path) {
     var file = new File(path);
     if (!file.exists) throw new Error("JSON file does not exist: " + path);
@@ -13,11 +87,7 @@
     var content = file.read();
     file.close();
     if (content.length && content.charCodeAt(0) === 65279) content = content.substring(1);
-    // Illustrator's ExtendScript engine does not expose JSON consistently.
-    // The cache is generated locally by prepare_geometry_cache.py, so parsing
-    // it as a parenthesized object literal keeps the runtime compatible with
-    // older and newer Illustrator releases without another process bridge.
-    return eval("(" + content + ")");
+    return strictJsonParse(content);
   }
 
   function findDocument(name) {
@@ -292,7 +362,8 @@
       return "OK|created=0|skipped=1|documentName=" + targetDocument.name;
     }
 
-    var artboard = targetDocument.artboards[targetDocument.artboards.getActiveArtboardIndex()].artboardRect;
+    var attributionArtboardIndex = config.placementTransform ? Number(config.placementTransform.artboardIndex) : targetDocument.artboards.getActiveArtboardIndex();
+    var artboard = targetDocument.artboards[attributionArtboardIndex].artboardRect;
     var artboardWidth = artboard[2] - artboard[0];
     var artboardHeight = artboard[1] - artboard[3];
     var margin = Math.min(18, Math.max(8, Math.min(artboardWidth, artboardHeight) * 0.025));
@@ -504,6 +575,64 @@
     ];
   }
 
+  function nearlyEqual(left, right) {
+    return Math.abs(Number(left) - Number(right)) <= 0.001;
+  }
+
+  function currentPlacementTransform() {
+    var targetDocument = findDocument(config.targetDocumentName);
+    var viewBox = config.viewBox;
+    if (!viewBox || viewBox.length !== 4) throw new Error("Placement transform requires viewBox");
+    var artboardIndex = targetDocument.artboards.getActiveArtboardIndex();
+    var artboard = targetDocument.artboards[artboardIndex].artboardRect;
+    var sourceWidth = Number(viewBox[2]);
+    var sourceHeight = Number(viewBox[3]);
+    var artboardWidth = artboard[2] - artboard[0];
+    var artboardHeight = artboard[1] - artboard[3];
+    var scale = Math.min(
+      (artboardWidth * Number(config.maxWidthFraction)) / sourceWidth,
+      (artboardHeight * Number(config.maxHeightFraction)) / sourceHeight
+    );
+    var destinationWidth = sourceWidth * scale;
+    var destinationHeight = sourceHeight * scale;
+    var margin = Math.min(28, artboardWidth * 0.025);
+    var origin = placementOrigin(config.placement, artboard, destinationWidth, destinationHeight, margin);
+    return {
+      artboardIndex: artboardIndex,
+      artboardRect: [artboard[0], artboard[1], artboard[2], artboard[3]],
+      scale: scale,
+      originLeft: origin[0],
+      originTop: origin[1]
+    };
+  }
+
+  function placementTransformResult() {
+    var transform = currentPlacementTransform();
+    return [
+      "OK",
+      "artboardIndex=" + transform.artboardIndex,
+      "artboardRect=" + transform.artboardRect.join(","),
+      "scale=" + transform.scale,
+      "originLeft=" + transform.originLeft,
+      "originTop=" + transform.originTop,
+      "documentName=" + findDocument(config.targetDocumentName).name
+    ].join("|");
+  }
+
+  function validatedPlacementTransform(targetDocument) {
+    var transform = config.placementTransform;
+    if (!transform) throw new Error("PLAYBACK_TRANSFORM_MISSING");
+    var artboardIndex = Number(transform.artboardIndex);
+    if (artboardIndex < 0 || artboardIndex >= targetDocument.artboards.length) throw new Error("PLAYBACK_ARTBOARD_MISSING");
+    var artboard = targetDocument.artboards[artboardIndex].artboardRect;
+    var locked = transform.artboardRect || [];
+    if (locked.length !== 4) throw new Error("PLAYBACK_ARTBOARD_RECT_MISSING");
+    for (var index = 0; index < 4; index += 1) {
+      if (!nearlyEqual(artboard[index], locked[index])) throw new Error("PLAYBACK_ARTBOARD_CHANGED");
+    }
+    return transform;
+  }
+
   function drawBatch() {
     var payload = readJson(config.batchJsonPath);
     var targetDocument = findDocument(config.targetDocumentName);
@@ -516,20 +645,10 @@
       batchGroup.zOrder(ZOrderMethod.BRINGTOFRONT);
     }
 
-    var artboard = targetDocument.artboards[targetDocument.artboards.getActiveArtboardIndex()].artboardRect;
     var viewBox = payload.viewBox;
-    var sourceWidth = viewBox[2];
-    var sourceHeight = viewBox[3];
-    var artboardWidth = artboard[2] - artboard[0];
-    var artboardHeight = artboard[1] - artboard[3];
-    var scale = Math.min(
-      (artboardWidth * config.maxWidthFraction) / sourceWidth,
-      (artboardHeight * config.maxHeightFraction) / sourceHeight
-    );
-    var destinationWidth = sourceWidth * scale;
-    var destinationHeight = sourceHeight * scale;
-    var margin = Math.min(28, artboardWidth * 0.025);
-    var origin = placementOrigin(config.placement, artboard, destinationWidth, destinationHeight, margin);
+    var transform = validatedPlacementTransform(targetDocument);
+    var scale = Number(transform.scale);
+    var origin = [Number(transform.originLeft), Number(transform.originTop)];
     var createdCount = 0;
     var skippedCount = 0;
 
@@ -616,12 +735,51 @@
     return "OK|documentName=" + targetDocument.name;
   }
 
+  function createQaDocument() {
+    var width = Number(config.canonicalWidth);
+    var height = Number(config.canonicalHeight);
+    if (!(width > 0) || !(height > 0)) throw new Error("Canonical QA dimensions must be positive");
+    var document = app.documents.add(DocumentColorSpace.RGB, width, height);
+    document.artboards[0].artboardRect = [0, height, width, 0];
+    return "OK|documentName=" + document.name;
+  }
+
+  function exportAndCloseQa() {
+    var document = findDocument(config.targetDocumentName);
+    var root = findNamedGroup(document, config.rootGroupName);
+    if (root === null) throw new Error("QA_ROOT_GROUP_MISSING");
+    var placed = root.placedItems.length;
+    var raster = root.rasterItems.length;
+    if (placed !== 0 || raster !== 0) throw new Error("QA_RASTER_CONTAMINATION");
+    var options = new ExportOptionsPNG24();
+    options.antiAliasing = true;
+    options.transparency = false;
+    options.artBoardClipping = true;
+    options.horizontalScale = 100;
+    options.verticalScale = 100;
+    document.exportFile(new File(config.outputPng), ExportType.PNG24, options);
+    var name = document.name;
+    document.close(SaveOptions.DONOTSAVECHANGES);
+    return "OK|documentName=" + name + "|placed=" + placed + "|raster=" + raster;
+  }
+
+  function closeQa() {
+    var document = findDocument(config.targetDocumentName);
+    var name = document.name;
+    document.close(SaveOptions.DONOTSAVECHANGES);
+    return "OK|documentName=" + name;
+  }
+
   try {
     if (app.documents.length < 1) return "ERROR|AI_DOCUMENT_REQUIRED";
     if (config.operation === "drawAttribution") return drawAttribution();
+    if (config.operation === "resolvePlacement") return placementTransformResult();
     if (config.operation === "draw") return drawBatch();
     if (config.operation === "save") return saveAi();
     if (config.operation === "export") return exportPng();
+    if (config.operation === "createQaDocument") return createQaDocument();
+    if (config.operation === "exportAndCloseQa") return exportAndCloseQa();
+    if (config.operation === "closeQa") return closeQa();
     return "ERROR|Unsupported operation";
   } catch (error) {
     return ["ERROR", error.message, error.line].join("|");

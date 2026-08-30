@@ -13,6 +13,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from text_manifest_contract import load_text_manifest
+
 
 def read_image(path: Path) -> np.ndarray:
     payload = np.fromfile(path, dtype=np.uint8)
@@ -39,12 +41,7 @@ def write_png(path: Path, image: np.ndarray) -> None:
 def load_manifest(path: Path | None) -> dict | None:
     if path is None:
         return None
-    manifest = json.loads(path.read_text(encoding='utf-8-sig'))
-    if manifest.get('schema_version') != '1.0':
-        raise ValueError('text manifest schema_version must be 1.0')
-    if not isinstance(manifest.get('text_elements'), list):
-        raise ValueError('text_elements must be an array')
-    return manifest
+    return load_text_manifest(path)
 
 
 def box_in_pixels(item: dict, width: int, height: int) -> tuple[int, int, int, int] | None:

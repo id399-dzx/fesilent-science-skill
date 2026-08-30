@@ -26,11 +26,11 @@
 
 固定流程：`源图 → 文字检测/清单 → glyph 或紧致区域蒙版 → 蒙版内本地修复 → 蒙版外 canonical RGBA 不变量检查`。
 
-候选去字图只能提供蒙版内像素，不能修改整图。文字清单只来自当前目标；无文字时必须为空。若文字遮住化学键或连接线，被遮挡真实像素在栅格图中不可恢复，必须用明确的结构规则或人工确认重建，并标记为推断。
+候选去字图只能提供蒙版内像素，不能修改整图，且尺寸必须与 canonical canvas 完全一致；不允许通过缩放或拉伸对齐。文字清单只来自当前目标；无文字时必须为空。若文字遮住化学键或连接线，被遮挡真实像素在栅格图中不可恢复，必须用明确的结构规则或人工确认重建，并标记为推断。
 
 ## 5. flat-science 缓存
 
-将完整去字图一次性送入 `vectorize_local.py`，恢复 live `<text>/<tspan>`，生成 Master SVG 并检查无 raster node。`prepare_geometry_cache.py` 只解析一次。geometry cache schema 4 只保存 render node 与 paint order，独立 `playback-plan.json` 保存 20–50 个连续 atom 的技术批次；只有超复杂 atom 可单独处理。禁止按面积排序。
+将完整去字图一次性送入 `vectorize_local.py`，恢复 live `<text>/<tspan>`，生成 Master SVG 并检查无 raster node。`prepare_geometry_cache.py` 只解析一次。geometry cache schema 4 只保存 render node 与 paint order，playback state schema 5 固化首批开始前的 artboard index/rect、scale 和 origin，独立 `playback-plan.json` 保存 20–50 个连续 atom 的技术批次；只有超复杂 atom 可单独处理。禁止按面积排序。断点续跑时画板变化必须报错，不能重新缩放后继续。
 
 ## 6. reference-fidelity 缓存
 
@@ -57,7 +57,7 @@
 
 ## 8. 文字模型
 
-文字清单 schema 2.0 使用 `TextFrame → runs[]`，run 可记录 content、font/style、size、baselineShift、horizontalScale、verticalScale、fill、opacity 和 tracking。恢复前严格检查文字数量、内容、坐标、font/glyph。缺字或缺字体立即失败，禁止方框字符或静默字体回退。化学上下标、希腊字母和特殊符号逐项验证。
+文字清单 schema 2.0 使用 `TextFrame → runs[]`，并强制每个文字项声明 `coordinate_space`；旧 1.0 清单缺省按 pixel 解释。run 可记录 content、font/style、size、baselineShift、horizontalScale、verticalScale、fill、opacity 和 tracking。恢复前严格检查文字数量、内容、坐标、font/glyph。文件系统只做 glyph 快速预检，Illustrator `app.textFonts` 是字体可用性的最终裁决。缺字或缺字体立即失败，禁止方框字符或静默字体回退。化学上下标、希腊字母和特殊符号逐项验证。
 
 ## 9. Illustrator 与署名
 
@@ -71,8 +71,8 @@ QA 与目标画板解耦：在临时文档/画板中以 canonical 尺寸和坐�
 - 无非预期 raster node；
 - 文字、字体、glyph 和 runs 全部一致；
 - 蒙版外 canonical RGBA 不变；
-- SSIM、边缘召回率、CIEDE2000 与可用时的 LPIPS；
-- 分区域检查化学结构、箭头、膜、颗粒和文字。
+- 灰度/RGB SSIM、边缘召回率/精确率/F1、CIEDE2000 与可用时的 LPIPS；
+- 使用 semantic scene 的 mask/bbox 分区域输出化学结构、箭头、膜、颗粒和文字指标；
 - 语义路径覆盖率、唯一性、物理分组视觉不变量和隐藏/移动对象的区域外误伤率。
 
 阈值分别使用扁平图、线稿图和水彩图基准校准。未指定已校准 profile 时，只对尺寸、像素不变量、文字和 raster contamination 等硬条件作强制判定。未达标必须明确失败，不得把忠实模式静默降级后仍声称通过。

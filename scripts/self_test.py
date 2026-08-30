@@ -20,8 +20,21 @@ def run(arguments: list[str]) -> str:
     return completed.stdout
 
 
+def run_failure(arguments: list[str], expected: str) -> None:
+    completed = subprocess.run(arguments, capture_output=True, text=True, encoding='utf-8', check=False)
+    output = (completed.stderr or completed.stdout).strip()
+    if completed.returncode == 0 or expected not in output:
+        raise RuntimeError(f"expected failure containing {expected!r}, got: {output}")
+
+
 def main() -> int:
     scripts = Path(__file__).resolve().parent
+    repository = scripts.parent
+    locked = json.loads((repository / "runtime-lock.json").read_text(encoding="utf-8-sig"))["pythonDependencies"]
+    requirements = dict(line.strip().split("==", 1) for line in (scripts / "requirements.txt").read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#"))
+    assert {name.casefold(): version for name, version in locked.items()} == {name.casefold(): version for name, version in requirements.items()}
+    for runtime_name in ("cell_lct_cached_runtime.jsx", "reference_fidelity_runtime.jsx", "semantic_editor.jsx"):
+        assert "eval(" not in (scripts / runtime_name).read_text(encoding="utf-8"), f"unsafe eval remains in {runtime_name}"
     with tempfile.TemporaryDirectory(prefix='fesilent-science-skill-test-') as temporary:
         root = Path(temporary)
         cleaned = np.full((120, 200, 3), 255, dtype=np.uint8)
@@ -40,6 +53,7 @@ def main() -> int:
             'text_elements': [{
                 'id': 'cell-label', 'bbox': [25, 46, 42, 18],
                 'x': 47, 'y': 62, 'font_family': 'Arial', 'font_size': 14,
+                'coordinate_space': 'pixel',
                 'font_weight': 'normal', 'fill': '#141414', 'text_anchor': 'middle',
                 'paint_order': 999,
                 'runs': [
@@ -81,8 +95,30 @@ def main() -> int:
         run([
             sys.executable, str(scripts / 'vectorize_local.py'), str(input_path),
             '--output-svg', str(vector_svg), '--preview', str(preview), '--report', str(vector_report),
+            '--text-manifest', str(manifest_path), '--no-text-inpaint',
             '--colors', '4', '--min-area', '3', '--simplify', '1.2',
         ])
+
+        missing_coordinate = root / 'missing-coordinate.json'
+        missing_coordinate.write_text(json.dumps({
+            'schema_version': '2.0',
+            'text_elements': [{'id': 'bad', 'content': 'Bad', 'x': 10, 'y': 10, 'bbox': [1, 1, 8, 8]}],
+        }), encoding='utf-8')
+        run_failure([
+            sys.executable, str(scripts / 'prepare_reference.py'), '--source', str(input_path),
+            '--output-dir', str(root / 'bad-coordinate'), '--text-manifest', str(missing_coordinate),
+        ], 'missing required coordinate_space')
+
+        mismatched_candidate = root / 'mismatched-candidate.png'
+        ok, mismatch_encoded = cv2.imencode('.png', np.full((60, 100, 3), 255, dtype=np.uint8))
+        if not ok:
+            raise RuntimeError('could not encode mismatched candidate')
+        mismatch_encoded.tofile(mismatched_candidate)
+        run_failure([
+            sys.executable, str(scripts / 'prepare_reference.py'), '--source', str(input_path),
+            '--output-dir', str(root / 'bad-candidate'), '--text-manifest', str(manifest_path),
+            '--candidate-cleaned', str(mismatched_candidate),
+        ], 'dimensions must match the canonical canvas exactly')
         run([
             sys.executable, str(scripts / 'validate_vector_svg.py'), '--svg', str(vector_svg),
             '--report', str(validation_report),
@@ -122,6 +158,8 @@ def main() -> int:
         assert qa['metrics']['delta_e2000_mean'] == 0.0
         assert json.loads(font_report.read_text(encoding='utf-8-sig'))['status'] == 'PASS'
         assert (cache / 'geometry-cache.json').read_bytes() == first_cache_bytes
+        assert playback['schema_version'] == 5
+        assert playback['placement_transform'] is None
         assert playback['batches']
         for batch in playback['batches']:
             count = int(batch['atomic_count'])
@@ -197,6 +235,15 @@ def main() -> int:
         assert assignment['FESILENT_TEXT_label'] == 'editable_text'
         assert next(item for item in scene['memberships'] if item['render_node_id'] == 'mouse-fill')['evidence']['evidence_source'] == 'mask_bbox_proxy'
         assert all(len(batch['render_node_ids']) <= 2 for batch in plan['batches'])
+        regional_qa_report = root / 'regional-qa-report.json'
+        run([
+            sys.executable, str(scripts / 'qa_compare.py'), '--reference', str(canonical_root / 'canonical.png'),
+            '--render', str(canonical_root / 'canonical.png'), '--report', str(regional_qa_report), '--regions', str(scene_path),
+        ])
+        regional_qa = json.loads(regional_qa_report.read_text(encoding='utf-8-sig'))
+        assert regional_qa['metrics']['edge_precision'] == 1.0
+        assert regional_qa['metrics']['edge_f1'] == 1.0
+        assert any(region['id'] == 'panel_a.mouse' for region in regional_qa['regions'])
         print(json.dumps({
             'ok': True,
             'test': 'canonical-multimode-runtime-contract',

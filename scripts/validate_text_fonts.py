@@ -71,6 +71,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Validate text fonts and glyph coverage.")
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--allow-font-missing", action="store_true", help="Leave final font availability to the Illustrator font probe.")
     args = parser.parse_args()
     manifest = json.loads(args.manifest.resolve().read_text(encoding="utf-8-sig"))
     records = font_records()
@@ -90,11 +91,13 @@ def main() -> int:
                 failures.append({"id": element.get("id"), "run": run_index, "reason": "glyph-missing", "font_family": family, "glyphs": missing})
                 continue
             resolved.append({"id": element.get("id"), "run": run_index, "font_family": family, "font_file": selected["path"]})
-    report = {"schema_version": "1.0", "status": "PASS" if not failures else "FAIL", "resolved_runs": len(resolved), "failures": failures}
+    blocking = [failure for failure in failures if failure["reason"] != "font-missing" or not args.allow_font_missing]
+    status = "FAIL" if blocking else ("PASS_WITH_WARNINGS" if failures else "PASS")
+    report = {"schema_version": "1.1", "status": status, "resolved_runs": len(resolved), "failures": failures, "blocking_failures": blocking}
     args.report.resolve().parent.mkdir(parents=True, exist_ok=True)
     args.report.resolve().write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False))
-    return 0 if not failures else 2
+    return 0 if not blocking else 2
 
 
 if __name__ == "__main__":

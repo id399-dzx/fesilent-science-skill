@@ -42,10 +42,14 @@ $runtimePath = Join-Path $PSScriptRoot 'reference_fidelity_runtime.jsx'
 $sceneBuilder = Join-Path $PSScriptRoot 'build_semantic_scene.py'
 $qaCompare = Join-Path $PSScriptRoot 'qa_compare.py'
 $semanticQaGate = Join-Path $PSScriptRoot 'apply_semantic_qa.py'
-foreach ($required in @($runtimeResolver, $runtimePath, $sceneBuilder, $qaCompare, $semanticQaGate)) {
+$semanticEditQa = Join-Path $PSScriptRoot 'semantic_edit_qa.py'
+$pythonResolver = Join-Path $PSScriptRoot 'resolve-python.ps1'
+foreach ($required in @($runtimeResolver, $runtimePath, $sceneBuilder, $qaCompare, $semanticQaGate, $semanticEditQa, $pythonResolver)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing runtime file: $required" }
 }
 . $runtimeResolver
+. $pythonResolver
+$pythonRuntime = Resolve-FesilentPython
 
 $cleanedPath = (Resolve-Path -LiteralPath $CleanedImage).Path
 $canvasPath = (Resolve-Path -LiteralPath $CanonicalCanvas).Path
@@ -66,6 +70,8 @@ $semanticScene = Join-Path $jobPath "$stem-semantic-scene.json"
 $playbackPlan = Join-Path $jobPath "$stem-playback-plan.json"
 $semanticQaPng = Join-Path $jobPath "$stem-semantic-qa.png"
 $semanticQaReport = Join-Path $jobPath "$stem-semantic-qa-report.json"
+$semanticEditQaPng = Join-Path $jobPath "$stem-semantic-edit-qa.png"
+$semanticEditQaReport = Join-Path $jobPath "$stem-semantic-edit-qa-report.json"
 $resultJson = Join-Path $jobPath "$stem-reference-result.json"
 $semanticManifestPath = ''
 if (-not [string]::IsNullOrWhiteSpace($SemanticManifest)) { $semanticManifestPath = (Resolve-Path -LiteralPath $SemanticManifest).Path }
@@ -92,6 +98,7 @@ try {
         semanticScene = ($semanticScene -replace '\\', '/')
         playbackPlan = ($playbackPlan -replace '\\', '/')
         semanticQaPng = ($semanticQaPng -replace '\\', '/')
+        semanticEditQaPng = ($semanticEditQaPng -replace '\\', '/')
         outputAi = ($OutputAi -replace '\\', '/')
         qaPng = ($QaPng -replace '\\', '/')
         targetPreview = ($TargetPreview -replace '\\', '/')
@@ -137,20 +144,49 @@ try {
         $playbackHeader = Get-Content -Raw -LiteralPath $playback -Encoding UTF8 | ConvertFrom-Json
         if ([string]$playbackHeader.schema_version -ne '2.0') { throw 'Playback state predates semantic batch separation; use a new job directory.' }
     }
-    $sceneArgs = @('-3', '-X', 'utf8', $sceneBuilder, '--native-index', $nativeIndex, '--canonical-canvas', $canvasPath, '--scene', $semanticScene, '--playback-plan', $playbackPlan, '--batch-size', $BatchSize)
+    $sceneArgs = @('-X', 'utf8', $sceneBuilder, '--native-index', $nativeIndex, '--canonical-canvas', $canvasPath, '--scene', $semanticScene, '--playback-plan', $playbackPlan, '--batch-size', $BatchSize)
     if (-not [string]::IsNullOrWhiteSpace($semanticManifestPath)) { $sceneArgs += @('--semantic-manifest', $semanticManifestPath) }
-    & py @sceneArgs | Out-Null
+    Invoke-FesilentPython -Runtime $pythonRuntime -Arguments $sceneArgs | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Semantic scene construction failed.' }
     Invoke-ReferenceRuntime 'semantic-qa' | Out-Null
-    & py -3 -X utf8 $qaCompare --reference $QaPng --render $semanticQaPng --report $semanticQaReport | Out-Null
+    Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $qaCompare, '--reference', $QaPng, '--render', $semanticQaPng, '--report', $semanticQaReport, '--regions', $semanticScene) | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Semantic grouping comparison could not be measured.' }
-    & py -3 -X utf8 $semanticQaGate --scene $semanticScene --qa-report $semanticQaReport | Out-Null
+    Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $semanticQaGate, '--scene', $semanticScene, '--qa-report', $semanticQaReport) | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Semantic grouping safety gate failed.' }
+    $sceneDocument = Get-Content -Raw -LiteralPath $semanticScene -Encoding UTF8 | ConvertFrom-Json
+    $memberIds = @{}
+    foreach ($membership in @($sceneDocument.memberships)) { $memberIds[[string]$membership.semantic_object_id] = $true }
+    $semanticEditCandidate = @($sceneDocument.objects | Where-Object {
+        $id = [string]$_.id
+        $bbox = @($_.bbox)
+        $id -notin @('figure', 'editable_text', 'shared_elements', 'uncertain') -and
+        [string]$_.type -ne 'panel' -and $memberIds.ContainsKey($id) -and
+        $bbox.Count -eq 4 -and [double]$bbox[2] -gt 0 -and [double]$bbox[3] -gt 0
+    } | Sort-Object { -([double]$_.bbox[2] * [double]$_.bbox[3]) } | Select-Object -First 1)
+    $semanticEditObjectId = ''
+    if ($semanticEditCandidate.Count -gt 0) {
+        $semanticEditObjectId = [string]$semanticEditCandidate[0].id
+        $configuration.semanticEditObjectId = $semanticEditObjectId
+        Invoke-ReferenceRuntime 'semantic-edit-qa' | Out-Null
+        Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @(
+            '-X', 'utf8', $semanticEditQa, '--baseline', $semanticQaPng, '--edited', $semanticEditQaPng,
+            '--scene', $semanticScene, '--semantic-object-id', $semanticEditObjectId, '--report', $semanticEditQaReport
+        ) | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Semantic edit behavior QA failed for $semanticEditObjectId. See $semanticEditQaReport" }
+    } else {
+        [ordered]@{
+            schema_version = '1.0'; status = 'SKIP'; reason = 'No non-system semantic object with a positive bbox and native membership was available.'
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $semanticEditQaReport -Encoding UTF8
+    }
     Invoke-ReferenceRuntime 'playback' | Out-Null
-    foreach ($expected in @($nativeCache, $nativeIndex, $semanticScene, $playbackPlan, $semanticQaPng, $semanticQaReport, $playback, $OutputAi, $QaPng, $resultJson)) {
+    foreach ($expected in @($nativeCache, $nativeIndex, $semanticScene, $playbackPlan, $semanticQaPng, $semanticQaReport, $semanticEditQaReport, $playback, $OutputAi, $QaPng, $resultJson)) {
         if (-not (Test-Path -LiteralPath $expected -PathType Leaf)) { throw "Reference-fidelity output is missing: $expected" }
     }
-    Get-Content -Raw -LiteralPath $resultJson
+    $result = Get-Content -Raw -LiteralPath $resultJson -Encoding UTF8 | ConvertFrom-Json
+    $result | Add-Member -NotePropertyName semantic_edit_qa_png -NotePropertyValue $(if (Test-Path -LiteralPath $semanticEditQaPng) { $semanticEditQaPng } else { $null }) -Force
+    $result | Add-Member -NotePropertyName semantic_edit_qa_report -NotePropertyValue $semanticEditQaReport -Force
+    $result | Add-Member -NotePropertyName semantic_edit_object_id -NotePropertyValue $semanticEditObjectId -Force
+    $result | ConvertTo-Json -Compress -Depth 8
 } finally {
     if ($null -ne $illustrator) { [Runtime.InteropServices.Marshal]::ReleaseComObject($illustrator) | Out-Null }
 }
