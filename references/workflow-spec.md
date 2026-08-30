@@ -1,0 +1,78 @@
+# fesilent科研skill 权威工作流规范
+
+## 1. 端到端保真链
+
+唯一正式链路为：
+
+`输入与去字保真 → 追踪与原生样式保真 → Illustrator 播放与导出保真 → Canonical Canvas 自动验收`
+
+最终对象必须可编辑，普通文字必须保持 live text。不得以 SVG raster wrapper、base64 图片或隐藏整图冒充矢量结果。任何模式均不得使用第三方 OCR/矢量化服务。
+
+## 2. Canonical Canvas
+
+第一次解码立即固化：原始宽高、EXIF 方向、DPI、ICC 配置及哈希、文件 SHA-256、解码后 canonical RGBA pixel hash、文字清单版本及哈希。后续去字、追踪、AI 坐标和 QA 全部映射回该画布；禁止重裁切、拉伸或更改长宽比。
+
+像素不变量比较解码后的 canonical RGBA，而非 PNG 压缩字节。
+
+## 3. 三模式
+
+- `flat-science`：纯色路径、线稿和扁平科研图，使用现有本地颜色区域追踪器及 JSON geometry cache。
+- `reference-fidelity`：允许并尽量保留渐变、透明度、纹理、细线、复杂颜色与分组，使用 Illustrator High Fidelity Photo Image Trace、Expand 和 native AI cache。
+- `auto`：根据色彩基数、渐变面积、局部方差、纹理、alpha 和半透明证据路由；不确定时选忠实模式。
+
+只有 `flat-science` 受纯白背景、纯色填充和避免纹理等风格约束。复刻参考图时不得用这些规则覆盖原图风格。
+
+## 4. 确定性去字
+
+固定流程：`源图 → 文字检测/清单 → glyph 或紧致区域蒙版 → 蒙版内本地修复 → 蒙版外 canonical RGBA 不变量检查`。
+
+候选去字图只能提供蒙版内像素，不能修改整图。文字清单只来自当前目标；无文字时必须为空。若文字遮住化学键或连接线，被遮挡真实像素在栅格图中不可恢复，必须用明确的结构规则或人工确认重建，并标记为推断。
+
+## 5. flat-science 缓存
+
+将完整去字图一次性送入 `vectorize_local.py`，恢复 live `<text>/<tspan>`，生成 Master SVG 并检查无 raster node。`prepare_geometry_cache.py` 只解析一次。geometry cache schema 4 只保存 render node 与 paint order，独立 `playback-plan.json` 保存 20–50 个连续 atom 的技术批次；只有超复杂 atom 可单独处理。禁止按面积排序。
+
+## 6. reference-fidelity 缓存
+
+在临时 canonical-size Illustrator 文档中：
+
+1. 放置去字图；
+2. 使用本地化 High Fidelity Photo 预设；
+3. Expand；
+4. 断言无 raster、placed 或 plugin item；
+5. 保存不可变临时 `.ai` native cache；
+6. 生成轻量索引，记录对象/分组 ID、层级路径、bounds、checksum、批次与完成状态；
+7. 从 native cache 把原生对象复制到目标文档；
+8. 恢复 live text。
+
+不得把忠实模式对象重新压成普通 JSON geometry cache。Image Trace 的 Transparency 主要处理透明背景；它不承诺完整恢复任意内部透明叠加、透明蒙版、水彩混合、mesh、pattern 或 live effect。最终是否合格由 canonical raster QA 判断。
+
+技术播放批次、语义对象和 paint order 必须是三个独立维度。native index schema 2.0 在技术分批前记录每个 appearance-atomic render node；`semantic-scene.json` 记录逻辑对象、关系、成员和连续片段；`playback-plan.json` 只记录传输与恢复。技术批次不得成为最终用户看到的 Illustrator 分组。
+
+## 7. 分层与合成
+
+需要增强时按通道处理：黑色化学结构、连续色/水彩组织、箭头和边框、小颗粒、文字。每个对象或像素必须属于独占通道，或声明透明重叠，并记录 channel mask、z-order policy、overlap policy、seam tolerance、blend mode 和 opacity。合成顺序通过 canonical raster 误差校验，不假装从单张栅格图恢复真实原始图层。
+
+语义归属综合 mask/边框包含率、质心、颜色或类型证据、邻近路径、paint-order 邻接及 appearance unit。所有 render node 必须唯一归属，或进入 `Shared_Elements` / 区域化 `Uncertain`。逻辑上同属一物体但 paint order 不连续时，仅通过 stable ID、note、tag 和语义编辑器关联；只有连续、无 appearance 风险且 canonical 重绘不变的片段才能物理成组。
+
+## 8. 文字模型
+
+文字清单 schema 2.0 使用 `TextFrame → runs[]`，run 可记录 content、font/style、size、baselineShift、horizontalScale、verticalScale、fill、opacity 和 tracking。恢复前严格检查文字数量、内容、坐标、font/glyph。缺字或缺字体立即失败，禁止方框字符或静默字体回退。化学上下标、希腊字母和特殊符号逐项验证。
+
+## 9. Illustrator 与署名
+
+只写入用户已打开的目标文档，保持一个 COM 连接。不得删除、隐藏、移动、覆盖已有对象。内容绘制前必须先在当前画板右下角创建可编辑文字 `小红书：费思量`；断点恢复按稳定对象名复用，且最终只出现一次。
+
+## 10. QA
+
+QA 与目标画板解耦：在临时文档/画板中以 canonical 尺寸和坐标复制生成组，用 Illustrator 自身渲染，导出后关闭临时文档。验收至少包含：
+
+- canonical 尺寸完全一致；
+- 无非预期 raster node；
+- 文字、字体、glyph 和 runs 全部一致；
+- 蒙版外 canonical RGBA 不变；
+- SSIM、边缘召回率、CIEDE2000 与可用时的 LPIPS；
+- 分区域检查化学结构、箭头、膜、颗粒和文字。
+- 语义路径覆盖率、唯一性、物理分组视觉不变量和隐藏/移动对象的区域外误伤率。
+
+阈值分别使用扁平图、线稿图和水彩图基准校准。未指定已校准 profile 时，只对尺寸、像素不变量、文字和 raster contamination 等硬条件作强制判定。未达标必须明确失败，不得把忠实模式静默降级后仍声称通过。

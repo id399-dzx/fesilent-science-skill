@@ -1,0 +1,5 @@
+interface:
+  display_name: "fesilent科研skill"
+  short_description: "本地重绘科研图，按语义对象编辑并以 Canonical Canvas 验收"
+  brand_color: "#2F6F5E"
+  default_prompt: "使用 $fesilent-science-skill 在本机重建这张科研图片，按语义对象组织可编辑 Illustrator 路径，并用 Canonical Canvas 验收；不上传第三方。"

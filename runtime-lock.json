@@ -1,0 +1,46 @@
+{
+  "release": "2.1.0-local",
+  "platform": {
+    "os": "Windows 10 or 11 x64",
+    "powershell": ">=5.1",
+    "python": ">=3.11,<3.15",
+    "illustrator": "2026 (30.x) or 2023 (27.x)",
+    "illustratorProgId": "Illustrator.Application.30",
+    "illustratorFallbackProgId": "Illustrator.Application.27"
+  },
+  "pythonDependencies": {
+    "numpy": "2.0.2",
+    "opencv-python-headless": "5.0.0.93",
+    "Pillow": "11.3.0",
+    "fonttools": "4.61.1"
+  },
+  "codex": {
+    "requiresDesktopApp": true,
+    "requiresBuiltInImage2": false,
+    "skillId": "fesilent-science-skill"
+  },
+  "runtimeContracts": {
+    "modes": ["auto", "flat-science", "reference-fidelity"],
+    "flatGeometryCacheSchema": 4,
+    "nativeCacheSchema": "2.0",
+    "semanticSceneSchema": "1.0",
+    "playbackPlanSchema": "1.0",
+    "canonicalCanvasSchema": "1.0",
+    "textManifestSchema": "2.0",
+    "ordinaryBatchMin": 20,
+    "ordinaryBatchMax": 50,
+    "illustratorConnections": 1,
+    "pathRecognition": "local-only",
+    "referenceFidelityEngine": "Illustrator High Fidelity Photo Image Trace + Expand",
+    "qaMetrics": ["SSIM", "edge-recall", "CIEDE2000", "LPIPS-optional"],
+    "semanticContracts": ["coverage=1.0", "unique-non-shared-membership", "paint-order-independent-from-batches", "canonical-grouping-gate", "edit-locality-QA"],
+    "firstVisibleAttribution": "小红书：费思量"
+  },
+  "credentials": {
+    "required": false
+  },
+  "network": {
+    "imageProcessing": false,
+    "runtimeUpload": false
+  }
+}
