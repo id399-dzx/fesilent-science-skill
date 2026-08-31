@@ -39,7 +39,7 @@ $requiredFiles = @(
     'prepare_geometry_cache.py', 'run_cell_lct.ps1', 'cell_lct_cached_runtime.jsx',
     'prepare_reference.py', 'route_mode.py', 'build_channel_plan.py', 'job_contract.py',
     'prepare_hybrid_assets.py', 'localize_semantic_differences.py', 'qa_compare.py', 'validate_text_fonts.py',
-    'validate_vector_svg.py', 'self_test.py', 'resolve-python.ps1', 'text_manifest_contract.py', 'validate-illustrator-fonts.ps1',
+    'validate_vector_svg.py', 'validate_live_text_layer.py', 'self_test.py', 'resolve-python.ps1', 'text_manifest_contract.py', 'validate-illustrator-fonts.ps1',
     'run_reference_fidelity.ps1', 'reference_fidelity_runtime.jsx',
     'run_hybrid_overlay.ps1', 'export_hybrid_qa.ps1', 'hybrid_qa_runtime.jsx',
     'build_semantic_scene.py', 'apply_semantic_qa.py', 'semantic_edit_qa.py',
@@ -103,7 +103,8 @@ if (-not $SkipIllustrator) {
     var png = new ExportOptionsPNG24(); png.antiAliasing = true; png.transparency = true; png.artBoardClipping = true; png.horizontalScale = 100; png.verticalScale = 100;
     canary.exportFile(new File(cfg.png), ExportType.PNG24, png);
     var result = {pathItems: layer.pathItems.length, textFrames: layer.textFrames.length, width: canary.width, height: canary.height};
-    canary.close(SaveOptions.DONOTSAVECHANGES); canary = null; if (original) original.activate(); return 'OK|' + JSON.stringify(result);
+    canary.close(SaveOptions.DONOTSAVECHANGES); canary = null; if (original) original.activate();
+    return 'OK|pathItems=' + result.pathItems + '|textFrames=' + result.textFrames + '|width=' + result.width + '|height=' + result.height;
   } catch (error) {
     try { if (canary) canary.close(SaveOptions.DONOTSAVECHANGES); } catch (_) {}
     try { if (original) original.activate(); } catch (_) {} return 'ERROR|' + String(error);
@@ -112,9 +113,12 @@ if (-not $SkipIllustrator) {
 "@
                 $canaryResponse = [string]$illustrator.DoJavaScript($canaryScript)
                 if (-not $canaryResponse.StartsWith('OK|')) { throw "Illustrator canary runtime failed: $canaryResponse" }
-                $canaryResult = $canaryResponse.Substring(3) | ConvertFrom-Json
+                $canaryParts = @{}
+                foreach ($part in ($canaryResponse -split '\|')) {
+                    if ($part -match '^([^=]+)=(.*)$') { $canaryParts[$matches[1]] = $matches[2] }
+                }
                 if (-not (Test-Path -LiteralPath $canaryAi -PathType Leaf) -or -not (Test-Path -LiteralPath $canaryPng -PathType Leaf)) { throw 'Illustrator canary did not produce both AI and PNG artifacts.' }
-                if ([int]$canaryResult.pathItems -lt 1 -or [int]$canaryResult.textFrames -lt 1) { throw 'Illustrator canary lost the native path or live text object.' }
+                if ([int]$canaryParts.pathItems -lt 1 -or [int]$canaryParts.textFrames -lt 1) { throw 'Illustrator canary lost the native path or live text object.' }
                 Add-Check 'illustrator-production-canary' 'PASS' "Native path, live text, AI save, and PNG export passed. Artifacts: $canaryRoot" $true
             }
         } catch {

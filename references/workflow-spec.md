@@ -24,7 +24,7 @@
 
 ## 4. 确定性去字
 
-固定流程：`源图 → 文字检测/清单 → glyph 或紧致区域蒙版 → 蒙版内本地修复 → 蒙版外 canonical RGBA 不变量检查`。
+固定流程：`源图 → 逐个可见文字实例清单（重复文字也分别记录）→ glyph 蒙版/估算 glyph 蒙版 → 邻近漏字连通域补全 → 蒙版内本地修复 → cleaned.png 可读残字复核 → 蒙版外 canonical RGBA 不变量检查`。
 
 候选去字图只能提供蒙版内像素，不能修改整图，且尺寸必须与 canonical canvas 完全一致；不允许通过缩放或拉伸对齐。文字清单只来自当前目标；无文字时必须为空。若文字遮住化学键或连接线，被遮挡真实像素在栅格图中不可恢复，必须用明确的结构规则或人工确认重建，并标记为推断。
 
@@ -57,7 +57,7 @@
 
 ## 8. 文字模型
 
-文字清单 schema 2.0 使用 `TextFrame → runs[]`，并强制每个文字项声明 `coordinate_space`；旧 1.0 清单缺省按 pixel 解释。run 可记录 content、font/style、size、baselineShift、horizontalScale、verticalScale、fill、opacity 和 tracking。恢复前严格检查文字数量、内容、坐标、font/glyph。文件系统只做 glyph 快速预检，Illustrator `app.textFonts` 是字体可用性的最终裁决。缺字或缺字体立即失败，禁止方框字符或静默字体回退。化学上下标、希腊字母和特殊符号逐项验证。
+文字清单 schema 2.0 使用 `TextFrame → runs[]`，并强制每个文字项声明 `coordinate_space`；旧 1.0 清单缺省按 pixel 解释。run 可记录 content、font/style、size、baselineShift、horizontalScale、verticalScale、fill、opacity 和 tracking。每个清单项（包括多行文字）必须只生成一个 live `TextFrame`。恢复前严格检查文字数量、内容、坐标、font/glyph；缓存验收必须拒绝缺失、重复、清单外文字框或内容不一致。文件系统只做 glyph 快速预检，Illustrator `app.textFonts` 是字体可用性的最终裁决。缺字或缺字体立即失败，禁止方框字符或静默字体回退。化学上下标、希腊字母和特殊符号逐项验证。
 
 ## 9. Illustrator 与署名
 

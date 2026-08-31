@@ -1,5 +1,5 @@
 {
-  "release": "2.4.0-local",
+  "release": "2.5.0-local",
   "platform": {
     "os": "Windows 10 or 11 x64",
     "powershell": ">=5.1",
@@ -32,6 +32,9 @@
     "playbackPlanSchema": "1.0",
     "canonicalCanvasSchema": "1.0",
     "textManifestSchema": "2.0",
+    "textKnockoutReportSchema": "1.0",
+    "liveTextReportSchema": "1.0",
+    "liveTextContract": "one-manifest-entry-equals-one-live-text-frame",
     "ordinaryBatchMin": 20,
     "ordinaryBatchMax": 50,
     "illustratorConnectionsPerStage": 1,

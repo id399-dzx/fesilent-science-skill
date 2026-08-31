@@ -270,6 +270,8 @@
       var childBounds = boundsArray(child);
       var signature = child.name + "|" + child.typename + "|" + childBounds.join(",");
       try { if (child.typename === "TextFrame") signature += "|" + child.contents; } catch (ignoredText) {}
+      var textContent = null;
+      try { if (child.typename === "TextFrame") textContent = normalizedContent(child.contents); } catch (ignoredTextContent) {}
       nodes.push({
         render_node_id: child.name,
         native_type: child.typename,
@@ -277,7 +279,8 @@
         checksum: checksum(signature),
         paint_order: index,
         appearance_atomic: true,
-        appearance_risk: appearanceRisk(child)
+        appearance_risk: appearanceRisk(child),
+        text_content: textContent
       });
     }
     return nodes;
@@ -326,8 +329,22 @@
     if (!expanded) fail("Image Trace expand returned no native artwork");
     expanded.name = config.cacheRootName;
     var elements = manifest.text_elements || [];
+    if (document.textFrames.length !== 0) fail("Image Trace unexpectedly produced live text; normal text must come only from the manifest");
+    var expectedTextIds = {};
     for (var textIndex = 0; textIndex < elements.length; textIndex += 1) {
+      var textId = String(elements[textIndex].id || "");
+      if (!textId || expectedTextIds[textId]) fail("Text manifest contains a duplicate or empty id: " + textId);
+      expectedTextIds[textId] = normalizedContent(elements[textIndex].content || "");
       createTextFrame(document, expanded, elements[textIndex], Number(canvas.width), Number(canvas.height));
+    }
+    if (document.textFrames.length !== elements.length) fail("Live text count mismatch after manifest insertion");
+    var verifiedTextIds = [];
+    for (var expectedTextId in expectedTextIds) if (expectedTextIds.hasOwnProperty(expectedTextId)) {
+      var expectedTextName = "FESILENT_TEXT_" + expectedTextId;
+      var matchingFrame = findNamed(document.textFrames, expectedTextName);
+      if (!matchingFrame) fail("Manifest text was not created exactly once: " + expectedTextId);
+      if (normalizedContent(matchingFrame.contents) !== expectedTextIds[expectedTextId]) fail("Live text content differs from manifest: " + expectedTextId);
+      verifiedTextIds.push(expectedTextId);
     }
     if (document.rasterItems.length || document.placedItems.length || document.pluginItems.length) {
       fail("Native cache still contains raster, placed, or live tracing objects after Expand");
@@ -348,6 +365,14 @@
       render_node_count: renderNodes.length,
       object_count: renderNodes.length,
       native_item_count: originalItemCount,
+      live_text_contract: {
+        status: "PASS",
+        expected_count: elements.length,
+        created_count: document.textFrames.length,
+        text_ids: verifiedTextIds,
+        normal_text_source: "manifest-only",
+        trace_input: config.cleanedImage
+      },
       raster_items: document.rasterItems.length,
       placed_items: document.placedItems.length,
       plugin_items: document.pluginItems.length

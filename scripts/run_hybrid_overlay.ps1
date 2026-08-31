@@ -103,6 +103,7 @@ $flatCacheRoot = Join-Path $jobPath "$jobStem-hybrid-flat-cache"
 $flatArguments = @{
     InputSvg = $masterSvg; WorkDir = $flatCacheRoot; OutputAi = [IO.Path]::GetFullPath($OutputAi)
     OutputPng = [IO.Path]::GetFullPath($TargetPreview); Placement = 'center'
+    TextManifest = (Resolve-Path -LiteralPath $TextManifest).Path; LiveTextReport = (Join-Path $jobPath "$jobStem-live-text-report.json")
     MaxWidthFraction = $MaxWidthFraction; MaxHeightFraction = $MaxHeightFraction
     DelayMs = $DelayMs; MinBatchSize = $MinBatchSize; MaxBatchSize = $MaxBatchSize
     TargetDocumentName = $targetDocumentName; SkipAttribution = $true

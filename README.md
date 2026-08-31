@@ -128,7 +128,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_from_image.ps1 `
 
 失败后用相同源图、模式、混合开关和原任务目录追加 `-ResumeJob "输出目录\shibielujingN"`。
 
-文字清单和语义对象清单必须来自本次目标图。没有文字时应使用空文字清单，不能复用其他图片的标签。schema 2.0 的每个文字项必须明确填写 `coordinate_space`；候选去字图必须与原图尺寸完全一致。
+文字清单和语义对象清单必须来自本次目标图。没有文字时应使用空文字清单，不能复用其他图片的标签。相同文字在不同位置出现时也必须分别记录。schema 2.0 的每个文字项必须明确填写 `coordinate_space`；候选去字图必须与原图尺寸完全一致。
+
+文字不会参与 Image Trace。程序先生成 glyph 级文字排除蒙版（只有 bbox 时会估算逐字 glyph 区域并补捉邻近漏字），再对去字图追踪，最后用 Illustrator 实时文字恢复。每个清单项，包括多行标签，只允许生成一个 `TextFrame`；缺失、重复、清单外文字框或内容不一致都会直接失败。正式追踪前仍需按原始尺寸检查 `cleaned.png`，任何可读残字都表示文字清单或蒙版不完整。
 
 ## 输出与验收
 
@@ -139,6 +141,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_from_image.ps1 `
 - `semantic-scene.json`
 - `playback-plan.json`
 - `channel-plan.json`、`job-state.json`、`artifact-ledger.json` 和 `correction-plan.json`
+- `text-core-mask.png`、`text-knockout-report.json` 和 `live-text-report.json`
 - 文字、glyph 预检和 Illustrator `app.textFonts` 最终字体校验结果
 - 灰度/RGB SSIM、边缘召回率/精确率/F1、CIEDE2000、语义分区和可选 LPIPS 报告
 - 代表性语义对象隐藏测试及区域外误伤报告

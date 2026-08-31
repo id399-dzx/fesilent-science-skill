@@ -29,7 +29,7 @@ Every final top-level fragment receives a stable semantic name, `PageItem.note`,
 
 ## Text runtime
 
-Both modes create live `TextFrame` objects. A frame may contain `runs[]` with separate font/style, size, baseline shift, horizontal/vertical scale, fill, opacity, and tracking. File-system glyph preflight is followed by an authoritative `app.textFonts` probe in the connected Illustrator instance; runtime fallback is prohibited.
+Both modes create live `TextFrame` objects. A frame may contain `runs[]` with separate font/style, size, baseline shift, horizontal/vertical scale, fill, opacity, and tracking. Multiline content remains one frame. Before adding text, the reference runtime asserts that Image Trace produced no live text; afterwards it records a manifest-only live-text contract. `validate_live_text_layer.py` requires one matching frame per manifest ID and rejects missing, duplicate, unmanaged, or content-mismatched frames. File-system glyph preflight is followed by an authoritative `app.textFonts` probe in the connected Illustrator instance; runtime fallback is prohibited.
 
 ## Canonical QA export
 

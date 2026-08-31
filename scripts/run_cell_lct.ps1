@@ -7,6 +7,8 @@ param(
     [string]$OutputPng,
     [string]$CanonicalCanvas = '',
     [string]$TargetPreview = '',
+    [string]$TextManifest = '',
+    [string]$LiveTextReport = '',
     [ValidateRange(1, 50)]
     [int]$MinBatchSize = 20,
     [ValidateRange(1, 50)]
@@ -79,10 +81,11 @@ if ([string]::IsNullOrWhiteSpace($jobId)) { $jobId = 'job' }
 if ($jobId.Length -gt 48) { $jobId = $jobId.Substring(0, 48) }
 
 $prepareScript = Join-Path $PSScriptRoot 'prepare_geometry_cache.py'
+$liveTextValidator = Join-Path $PSScriptRoot 'validate_live_text_layer.py'
 $runtimePath = Join-Path $PSScriptRoot 'cell_lct_cached_runtime.jsx'
 $runtimeResolver = Join-Path $PSScriptRoot 'resolve-illustrator.ps1'
 $pythonResolver = Join-Path $PSScriptRoot 'resolve-python.ps1'
-foreach ($required in @($prepareScript, $runtimePath, $runtimeResolver, $pythonResolver)) {
+foreach ($required in @($prepareScript, $liveTextValidator, $runtimePath, $runtimeResolver, $pythonResolver)) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Missing required file: $required" }
 }
 . $runtimeResolver
@@ -104,6 +107,17 @@ if ($LASTEXITCODE -ne 0) { throw "Geometry cache preparation failed: $prepareOut
 
 $cachePath = Join-Path $workPath 'geometry-cache.json'
 $statePath = Join-Path $workPath 'playback.json'
+$resolvedTextManifest = ''
+if (-not [string]::IsNullOrWhiteSpace($TextManifest)) {
+    $resolvedTextManifest = (Resolve-Path -LiteralPath $TextManifest).Path
+    if ([string]::IsNullOrWhiteSpace($LiveTextReport)) { $LiveTextReport = Join-Path $workPath 'live-text-report.json' }
+    $LiveTextReport = [IO.Path]::GetFullPath($LiveTextReport)
+    $liveTextOutput = Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @(
+        '-X', 'utf8', $liveTextValidator, '--manifest', $resolvedTextManifest,
+        '--cache', $cachePath, '--report', $LiveTextReport
+    )
+    if ($LASTEXITCODE -ne 0) { throw "Live-text uniqueness gate failed before Illustrator playback: $liveTextOutput" }
+}
 $cache = Get-Content -LiteralPath $cachePath -Raw -Encoding UTF8 | ConvertFrom-Json
 $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
 

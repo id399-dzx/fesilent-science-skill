@@ -4,7 +4,7 @@
 
 Read the untouched source once. Apply EXIF orientation and convert it to canonical RGBA. Record source size, DPI, ICC metadata/hash, file SHA-256, and canonical pixel hash. Every derivative must retain the exact canonical dimensions and coordinate system.
 
-Build a target-specific text manifest before cleanup. Render its glyph/region masks and lock pixels outside those masks. A cleaned candidate is advisory only: copy its pixels inside the mask and copy canonical pixels everywhere else. Assert the outside-mask invariant.
+Build a target-specific text manifest before cleanup. Inventory every visible occurrence, including repeated labels. Render glyph masks when available; a bbox-only entry is converted to estimated glyph boxes and augmented with nearby glyph-like connected components so text fringes are excluded without erasing a large rectangle. Lock pixels outside the final exclusion mask. A cleaned candidate is advisory only: copy its pixels inside the mask and copy canonical pixels everywhere else. Assert the outside-mask invariant and inspect `cleaned.png` at full detail for readable residual glyphs before tracing.
 
 ## 2. Route the rendering mode
 
@@ -28,7 +28,7 @@ Before transfer, build `semantic-scene.json` and `playback-plan.json` independen
 
 ## 4. Validate and restore text
 
-Validate every `TextFrame` and `runs[]` entry before playback: content, coordinates, font/style, glyph coverage, size, baseline shift, scale, fill, and tracking. Missing font or glyph is fatal. Keep all text live and place it at canonical coordinates and recorded paint order.
+Validate every `TextFrame` and `runs[]` entry before playback: content, coordinates, font/style, glyph coverage, size, baseline shift, scale, fill, and tracking. Missing font or glyph is fatal. Keep all text live and place it at canonical coordinates and recorded paint order. One manifest entry must produce exactly one live frame, including multiline labels; cache validation rejects missing, duplicate, unmanaged, or content-mismatched frames.
 
 ## 5. Play through one Illustrator connection
 

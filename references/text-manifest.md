@@ -38,11 +38,13 @@ Use UTF-8 JSON. The manifest belongs to one canonical source and must not reuse 
 
 ## Frame fields
 
-Required per schema 2.0 entry: unique SVG-compatible `id`, literal `content`, baseline anchor `x/y`, a tight `bbox` or `glyph_boxes` for deterministic masking, and an explicit `coordinate_space`. Use `pixel` or `normalized`; normalized coordinates are fractions of canonical width/height. Missing `coordinate_space` is fatal in schema 2.0. Legacy schema 1.0 entries without it are interpreted as `pixel` only for backward compatibility.
+Required per schema 2.0 entry: unique SVG-compatible `id`, literal `content`, baseline anchor `x/y`, a tight `bbox` or `glyph_boxes` for deterministic masking, and an explicit `coordinate_space`. Every visible occurrence needs its own ID even when the same text is repeated elsewhere. Use `pixel` or `normalized`; normalized coordinates are fractions of canonical width/height. Missing `coordinate_space` is fatal in schema 2.0. Legacy schema 1.0 entries without it are interpreted as `pixel` only for backward compatibility.
 
 Also record font family/style, size, fill/stroke, opacity, rotation, alignment/anchor, parent/layer, z-index, and paint order when available. `inpaint_padding` may extend a tight mask by a small number of pixels.
 
 `font_size_space` is optional and accepts `pixel` or `normalized`. It defaults to `pixel`; set it to `normalized` only when `font_size` is a fraction of canonical canvas height.
+
+Prefer actual `glyph_boxes` or `glyph_polygons`. When only `bbox` exists, preparation estimates per-glyph boxes from the known content and searches a bounded neighborhood for missed glyph-like components. This fallback does not replace the required full-detail inspection of `cleaned.png`; any readable residual character means the manifest or mask is incomplete.
 
 ## Text runs
 

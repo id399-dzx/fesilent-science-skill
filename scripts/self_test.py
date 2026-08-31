@@ -60,6 +60,10 @@ def main() -> int:
                     {'content': 'Cell', 'font_family': 'Arial', 'font_size': 14, 'fill': '#141414'},
                     {'content': '2', 'font_family': 'Arial', 'font_size': 9, 'baselineShift': -3, 'fill': '#141414'},
                 ],
+            }, {
+                'id': 'multiline-label', 'content': 'Line one\nLine two', 'bbox': [128, 68, 58, 36],
+                'x': 130, 'y': 82, 'font_family': 'Arial', 'font_size': 12,
+                'coordinate_space': 'pixel', 'fill': '#141414', 'paint_order': 1000,
             }],
         }
         manifest_path = root / 'text-manifest.json'
@@ -75,6 +79,7 @@ def main() -> int:
         channel_plan = root / 'channel-plan.json'
         qa_report = root / 'qa-report.json'
         font_report = root / 'font-report.json'
+        live_text_report = root / 'live-text-report.json'
         job_state = root / 'job-state.json'
         artifact_ledger = root / 'artifact-ledger.json'
 
@@ -158,6 +163,10 @@ def main() -> int:
             '--output-dir', str(cache), '--job-id', 'self_test', '--min-batch-size', '20',
             '--max-batch-size', '50', '--complex-point-threshold', '320', '--max-batch-points', '2200',
         ])
+        run([
+            sys.executable, str(scripts / 'validate_live_text_layer.py'), '--manifest', str(manifest_path),
+            '--cache', str(cache / 'geometry-cache.json'), '--report', str(live_text_report),
+        ])
         first_cache_bytes = (cache / 'geometry-cache.json').read_bytes()
         run([
             sys.executable, str(scripts / 'prepare_geometry_cache.py'), '--input', str(master_svg),
@@ -169,7 +178,9 @@ def main() -> int:
         geometry = json.loads((cache / 'geometry-cache.json').read_text(encoding='utf-8-sig'))
         playback = json.loads((cache / 'playback.json').read_text(encoding='utf-8-sig'))
         live_text = [atom for atom in geometry['atoms'] if atom.get('kind') == 'text' and atom.get('text', {}).get('contents') == 'Cell2']
+        multiline_text = [atom for atom in geometry['atoms'] if atom.get('kind') == 'text' and atom.get('sourceId') == 'multiline-label']
         cleanup = json.loads((canonical_root / 'cleanup-report.json').read_text(encoding='utf-8-sig'))
+        knockout = json.loads((canonical_root / 'text-knockout-report.json').read_text(encoding='utf-8-sig'))
         mode = json.loads(mode_report.read_text(encoding='utf-8-sig'))
         whole_channel_plan = json.loads(channel_plan.read_text(encoding='utf-8-sig'))
         qa = json.loads(qa_report.read_text(encoding='utf-8-sig'))
@@ -177,9 +188,13 @@ def main() -> int:
         assert '<text' in svg_text
         assert '<path' in svg_text
         assert len(live_text) == 1
+        assert len(multiline_text) == 1 and multiline_text[0]['text']['contents'] == 'Line one\nLine two'
         assert len(live_text[0]['text']['runs']) == 2
         assert live_text[0]['text']['runs'][1]['baselineShift'] == -3
         assert cleanup['outside_mask_pixel_invariant'] is True
+        assert knockout['status'] == 'PASS'
+        assert all(item['safety_padding_pixels'] >= 2 for item in knockout['elements'])
+        assert json.loads(live_text_report.read_text(encoding='utf-8-sig'))['one_manifest_entry_per_text_frame'] is True
         assert mode['selected_mode'] == 'flat-science'
         assert whole_channel_plan['recommended_execution_mode'] == 'flat-science'
         assert whole_channel_plan['mixed_routing_detected'] is False
@@ -199,6 +214,25 @@ def main() -> int:
                 assert count == 1
             elif geometry['total_atoms'] >= 20:
                 assert 20 <= count <= 50
+
+        native_text_index = root / 'native-text-index.json'
+        native_text_index.write_text(json.dumps({
+            'schema_version': '2.0',
+            'render_nodes': [
+                {'render_node_id': 'FESILENT_TEXT_cell-label', 'native_type': 'TextFrame', 'text_content': 'Cell2'},
+                {'render_node_id': 'FESILENT_TEXT_multiline-label', 'native_type': 'TextFrame', 'text_content': 'Line one\rLine two'},
+            ],
+            'live_text_contract': {'status': 'PASS', 'normal_text_source': 'manifest-only', 'expected_count': 2, 'created_count': 2},
+        }), encoding='utf-8')
+        run([sys.executable, str(scripts / 'validate_live_text_layer.py'), '--manifest', str(manifest_path),
+             '--cache', str(native_text_index), '--report', str(root / 'native-live-text-report.json')])
+        duplicate_native = json.loads(native_text_index.read_text(encoding='utf-8'))
+        duplicate_native['render_nodes'].append(dict(duplicate_native['render_nodes'][0]))
+        duplicate_native_path = root / 'duplicate-native-text-index.json'
+        duplicate_native_path.write_text(json.dumps(duplicate_native), encoding='utf-8')
+        run_failure([sys.executable, str(scripts / 'validate_live_text_layer.py'), '--manifest', str(manifest_path),
+                     '--cache', str(duplicate_native_path), '--report', str(root / 'duplicate-live-text-report.json')],
+                    'duplicate live text frames')
 
         many_svg = root / 'many-atoms.svg'
         many_svg.write_text(

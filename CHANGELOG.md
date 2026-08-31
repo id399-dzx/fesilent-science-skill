@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.0-local — 2026-08-31
+
+- Added adaptive per-glyph text knockout with anti-alias halos and bounded nearby-glyph component capture, avoiding both traced text fringes and oversized rectangular inpaint regions.
+- Added structural live-text validation: every manifest entry, including multiline labels, must produce exactly one matching Illustrator `TextFrame`; missing, duplicate, unmanaged, or content-mismatched frames now fail the job.
+- Added `text-core-mask.png`, `text-knockout-report.json`, and `live-text-report.json` as required, hash-ledgered artifacts.
+- Added regression coverage for multiline single-frame text and duplicate native text rejection.
+
 ## 2.4.0-local — 2026-08-31
 
 - Added opt-in hybrid overlay execution with exact exclusive-mask recomposition, transparent flat vectorization, explicit paint-order gates, locked target identity, transform equality checks, and combined-root canonical QA.

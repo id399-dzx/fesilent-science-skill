@@ -84,8 +84,9 @@ $illustratorFontValidator = Join-Path $PSScriptRoot 'validate-illustrator-fonts.
 $flatRunner = Join-Path $PSScriptRoot 'run_cell_lct.ps1'
 $vectorizer = Join-Path $PSScriptRoot 'vectorize-local.ps1'
 $textMerger = Join-Path $PSScriptRoot 'merge_live_text.py'
+$liveTextValidator = Join-Path $PSScriptRoot 'validate_live_text_layer.py'
 $referenceRunner = Join-Path $PSScriptRoot 'run_reference_fidelity.ps1'
-foreach ($required in @($allocator, $prepareReference, $routeMode, $channelPlanner, $jobContract, $hybridRunner, $differenceLocalizer, $qaCompare, $fontValidator, $illustratorFontValidator, $flatRunner, $vectorizer, $textMerger, $referenceRunner)) {
+foreach ($required in @($allocator, $prepareReference, $routeMode, $channelPlanner, $jobContract, $hybridRunner, $differenceLocalizer, $qaCompare, $fontValidator, $illustratorFontValidator, $flatRunner, $vectorizer, $textMerger, $liveTextValidator, $referenceRunner)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing required runtime file: $required" }
 }
 
@@ -139,7 +140,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Canonical reference preparation failed.' }
 $canonicalCanvas = Join-Path $canonicalRoot 'canonical-canvas.json'
 $canonicalPng = Join-Path $canonicalRoot 'canonical.png'
 $cleanedPng = Join-Path $canonicalRoot 'cleaned.png'
+$textCoreMask = Join-Path $canonicalRoot 'text-core-mask.png'
 $textMask = Join-Path $canonicalRoot 'text-mask.png'
+$textKnockoutReport = Join-Path $canonicalRoot 'text-knockout-report.json'
 $canonicalTextManifest = Join-Path $canonicalRoot 'text-manifest.json'
 $cleanupReport = Join-Path $canonicalRoot 'cleanup-report.json'
 $modeReport = Join-Path $jobRoot "$baseName-mode.json"
@@ -151,7 +154,9 @@ Add-Artifact 'source-image' $inputPath 'user-input'
 Add-Artifact 'canonical-canvas' $canonicalCanvas 'prepare_reference.py'
 Add-Artifact 'canonical-image' $canonicalPng 'prepare_reference.py'
 Add-Artifact 'cleaned-image' $cleanedPng 'prepare_reference.py'
+Add-Artifact 'text-core-mask' $textCoreMask 'prepare_reference.py'
 Add-Artifact 'text-mask' $textMask 'prepare_reference.py'
+Add-Artifact 'text-knockout-report' $textKnockoutReport 'prepare_reference.py'
 Add-Artifact 'text-manifest' $canonicalTextManifest 'prepare_reference.py'
 Add-Artifact 'cleanup-report' $cleanupReport 'prepare_reference.py'
 Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $routeMode, '--image', $canonicalPng, '--mode', $Mode, '--report', $modeReport) | Out-Null
@@ -175,7 +180,8 @@ if ($DryRun) {
     $dryResult = [ordered]@{
         ok = $true; mode = 'dry-run'; selected_mode = $selectedMode; base_name = $baseName; job_root = $jobRoot
         canonical_canvas = $canonicalCanvas; canonical_png = $canonicalPng; cleaned_png = $cleanedPng
-        text_mask = $textMask; cleanup_report = $cleanupReport; mode_report = $modeReport; channel_plan = $channelPlan
+        text_core_mask = $textCoreMask; text_mask = $textMask; text_knockout_report = $textKnockoutReport
+        cleanup_report = $cleanupReport; mode_report = $modeReport; channel_plan = $channelPlan
         mixed_routing_detected = [bool]$channelDocument.mixed_routing_detected; hybrid_requested = [bool]$EnableHybrid
         font_report = $fontReport; text_manifest = $canonicalTextManifest; job_state = $jobStatePath; artifact_ledger = $jobLedgerPath
     }
@@ -203,11 +209,16 @@ if ($selectedMode -eq 'hybrid-overlay') {
     }
     if ($PreserveOneToOne) { $hybridArgs.PreserveOneToOne = $true }
     $hybridResult = & $hybridRunner @hybridArgs | ConvertFrom-Json
+    $hybridTextCache = Join-Path (Split-Path -Parent ([string]$hybridResult.flat_playback)) 'geometry-cache.json'
+    $textLayerReport = Join-Path $jobRoot "$baseName-live-text-report.json"
+    Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $liveTextValidator, '--manifest', $canonicalTextManifest, '--cache', $hybridTextCache, '--report', $textLayerReport) | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Hybrid live-text uniqueness gate failed. See $textLayerReport" }
     Advance-Job 'RENDERED' $selectedMode
     Add-Artifact 'final-ai' ([string]$hybridResult.ai) 'run_hybrid_overlay.ps1'
     Add-Artifact 'canonical-qa-render' ([string]$hybridResult.qa_png) 'export_hybrid_qa.ps1'
     Add-Artifact 'hybrid-assets-report' ([string]$hybridResult.hybrid_assets_report) 'prepare_hybrid_assets.py'
     Add-Artifact 'hybrid-qa-export-report' ([string]$hybridResult.hybrid_qa_export_report) 'export_hybrid_qa.ps1'
+    Add-Artifact 'live-text-report' $textLayerReport 'validate_live_text_layer.py'
     $qaReport = Join-Path $jobRoot "$baseName-qa-report.json"
     $qaArgs = @('-X', 'utf8', $qaCompare, '--reference', $canonicalPng, '--render', $qaPng, '--report', $qaReport)
     if (-not [string]::IsNullOrWhiteSpace($QaThresholds)) { $qaArgs += @('--thresholds', (Resolve-Path -LiteralPath $QaThresholds).Path) }
@@ -221,6 +232,7 @@ if ($selectedMode -eq 'hybrid-overlay') {
     Advance-Job 'QA_PASSED' $selectedMode
     $finalResult = [ordered]@{ ok = $true; mode = 'draw'; selected_mode = $selectedMode; base_name = $baseName; job_root = $jobRoot
         canonical_canvas = $canonicalCanvas; canonical_png = $canonicalPng; cleaned_png = $cleanedPng; channel_plan = $channelPlan
+        text_core_mask = $textCoreMask; text_mask = $textMask; text_knockout_report = $textKnockoutReport; live_text_report = $textLayerReport
         hybrid_assets_report = $hybridResult.hybrid_assets_report; correction_plan = $differencePlan
         ai = $hybridResult.ai; png = $hybridResult.qa_png; target_preview = $hybridResult.target_preview; qa_report = $qaReport
         job_state = $jobStatePath; artifact_ledger = $jobLedgerPath; result = $resultPath }
@@ -241,6 +253,9 @@ if ($selectedMode -eq 'reference-fidelity') {
     if (-not [string]::IsNullOrWhiteSpace($SemanticManifest)) { $referenceArgs.SemanticManifest = (Resolve-Path -LiteralPath $SemanticManifest).Path }
     if ($PreserveOneToOne) { $referenceArgs.PreserveOneToOne = $true }
     $referenceResult = & $referenceRunner @referenceArgs | ConvertFrom-Json
+    $textLayerReport = Join-Path $jobRoot "$baseName-live-text-report.json"
+    Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $liveTextValidator, '--manifest', $canonicalTextManifest, '--cache', ([string]$referenceResult.native_index), '--report', $textLayerReport) | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Reference-fidelity live-text uniqueness gate failed. See $textLayerReport" }
     Advance-Job 'RENDERED' $selectedMode
     Add-Artifact 'final-ai' ([string]$referenceResult.ai) 'run_reference_fidelity.ps1'
     Add-Artifact 'canonical-qa-render' ([string]$referenceResult.qa_png) 'reference_fidelity_runtime.jsx'
@@ -248,6 +263,7 @@ if ($selectedMode -eq 'reference-fidelity') {
     Add-Artifact 'native-index' ([string]$referenceResult.native_index) 'reference_fidelity_runtime.jsx'
     Add-Artifact 'semantic-scene' ([string]$referenceResult.semantic_scene) 'build_semantic_scene.py'
     Add-Artifact 'playback-plan' ([string]$referenceResult.playback_plan) 'build_semantic_scene.py'
+    Add-Artifact 'live-text-report' $textLayerReport 'validate_live_text_layer.py'
     $qaReport = Join-Path $jobRoot "$baseName-qa-report.json"
     $qaArgs = @('-X', 'utf8', $qaCompare, '--reference', $canonicalPng, '--render', $qaPng, '--report', $qaReport, '--regions', [string]$referenceResult.semantic_scene)
     if (-not [string]::IsNullOrWhiteSpace($QaThresholds)) {
@@ -264,7 +280,8 @@ if ($selectedMode -eq 'reference-fidelity') {
     $finalResult = [ordered]@{
         ok = $true; mode = 'draw'; selected_mode = $selectedMode; base_name = $baseName; job_root = $jobRoot
         canonical_canvas = $canonicalCanvas; canonical_png = $canonicalPng; cleaned_png = $cleanedPng
-        text_mask = $textMask; cleanup_report = $cleanupReport; mode_report = $modeReport; channel_plan = $channelPlan
+        text_core_mask = $textCoreMask; text_mask = $textMask; text_knockout_report = $textKnockoutReport
+        live_text_report = $textLayerReport; cleanup_report = $cleanupReport; mode_report = $modeReport; channel_plan = $channelPlan
         mixed_routing_detected = [bool]$channelDocument.mixed_routing_detected
         font_report = $fontReport; illustrator_font_report = $illustratorFontReport; text_manifest = $canonicalTextManifest
         native_cache_ai = $referenceResult.native_cache_ai; native_index = $referenceResult.native_index
@@ -291,19 +308,25 @@ $vectorValidation = Join-Path $jobRoot "$baseName-vector-validation.json"
 & $vectorizer -InputImage $cleanedPng -OutputSvg $rawSvg -PreviewPath $cleanedPreview -ReportPath $vectorReport -ValidationReportPath $vectorValidation -Colors $Colors -MinArea $MinArea -Simplify $Simplify | Out-Null
 Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $textMerger, '--input-svg', $rawSvg, '--text-manifest', $canonicalTextManifest, '--output-svg', $outputSvg) | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Live-text merge failed.' }
-$flatArguments = @{
-    InputSvg = $outputSvg; WorkDir = $internalRoot; OutputAi = $outputAi; OutputPng = $outputPng
-    CanonicalCanvas = $canonicalCanvas; TargetPreview = $targetPreview
-    Placement = $Placement; MaxWidthFraction = $MaxWidthFraction; MaxHeightFraction = $MaxHeightFraction
+    $flatArguments = @{
+        InputSvg = $outputSvg; WorkDir = $internalRoot; OutputAi = $outputAi; OutputPng = $outputPng
+        CanonicalCanvas = $canonicalCanvas; TargetPreview = $targetPreview
+        TextManifest = $canonicalTextManifest; LiveTextReport = (Join-Path $jobRoot "$baseName-live-text-report.json")
+        Placement = $Placement; MaxWidthFraction = $MaxWidthFraction; MaxHeightFraction = $MaxHeightFraction
     DelayMs = $DelayMs; MinBatchSize = $MinBatchSize; MaxBatchSize = $MaxBatchSize
 }
 & $flatRunner @flatArguments | Out-Null
+$flatGeometryCache = Join-Path $internalRoot 'geometry-cache.json'
+$textLayerReport = Join-Path $jobRoot "$baseName-live-text-report.json"
+Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $liveTextValidator, '--manifest', $canonicalTextManifest, '--cache', $flatGeometryCache, '--report', $textLayerReport) | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Flat-science live-text uniqueness gate failed. See $textLayerReport" }
 Advance-Job 'RENDERED' $selectedMode
 Add-Artifact 'final-ai' $outputAi 'run_cell_lct.ps1'
 Add-Artifact 'canonical-qa-render' $outputPng 'run_cell_lct.ps1'
 Add-Artifact 'master-svg' $outputSvg 'merge_live_text.py'
 Add-Artifact 'vector-report' $vectorReport 'vectorize_local.py'
 Add-Artifact 'vector-validation' $vectorValidation 'validate_vector_svg.py'
+Add-Artifact 'live-text-report' $textLayerReport 'validate_live_text_layer.py'
 $qaReport = Join-Path $jobRoot "$baseName-qa-report.json"
 $qaArgs = @('-X', 'utf8', $qaCompare, '--reference', $canonicalPng, '--render', $outputPng, '--report', $qaReport)
 if (-not [string]::IsNullOrWhiteSpace($QaThresholds)) {
@@ -323,7 +346,8 @@ Advance-Job 'QA_PASSED' $selectedMode
 $finalResult = [ordered]@{
     ok = $true; mode = 'draw'; selected_mode = $selectedMode; base_name = $baseName; job_root = $jobRoot
     canonical_canvas = $canonicalCanvas; canonical_png = $canonicalPng; cleaned_png = $cleanedPng
-    text_mask = $textMask; cleanup_report = $cleanupReport; mode_report = $modeReport; channel_plan = $channelPlan
+    text_core_mask = $textCoreMask; text_mask = $textMask; text_knockout_report = $textKnockoutReport
+    live_text_report = $textLayerReport; cleanup_report = $cleanupReport; mode_report = $modeReport; channel_plan = $channelPlan
     mixed_routing_detected = [bool]$channelDocument.mixed_routing_detected
     font_report = $fontReport; illustrator_font_report = $illustratorFontReport; text_manifest = $canonicalTextManifest
     svg = $outputSvg; vector_svg = $rawSvg; vector_report = $vectorReport; vector_validation = $vectorValidation

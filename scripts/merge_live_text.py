@@ -121,29 +121,15 @@ def add_text(root: ET.Element, item: dict, viewbox: tuple[float, float, float, f
         element.text = content
         return element
 
-    lines = content.splitlines() or [""]
-    line_height = finite(item.get("line_height", 1.2), "line_height") * font_size
-    if len(lines) == 1:
-        element = ET.Element(f"{{{SVG_NS}}}text", attributes)
-        element.text = lines[0]
-        return element
-
-    group_attributes = {
-        "id": attributes["id"],
-        "data-z-index": attributes["data-z-index"],
-        "data-paint-order": attributes["data-paint-order"],
-    }
-    group = ET.Element(f"{{{SVG_NS}}}g", group_attributes)
-    for index, line in enumerate(lines):
-        line_attributes = dict(attributes)
-        line_attributes["id"] = f"{attributes['id']}-line-{index + 1}"
-        line_attributes["y"] = f"{y + index * line_height:g}"
-        if rotation:
-            line_y = y + index * line_height
-            line_attributes["transform"] = f"rotate({rotation:g} {x:g} {line_y:g})"
-        line_element = ET.SubElement(group, f"{{{SVG_NS}}}text", line_attributes)
-        line_element.text = line
-    return group
+    # Keep one manifest entry as one Illustrator TextFrame. The cached runtime
+    # preserves embedded line breaks when it assigns TextFrame.contents; using
+    # one SVG text object prevents multiline labels from becoming several live
+    # frames that can overlap or drift independently.
+    element = ET.Element(f"{{{SVG_NS}}}text", attributes)
+    element.set("data-fesilent-single-frame", "true")
+    element.set("data-line-height", f"{finite(item.get('line_height', 1.2), 'line_height'):g}")
+    element.text = content
+    return element
 
 
 def main() -> int:

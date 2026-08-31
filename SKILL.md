@@ -65,11 +65,13 @@ Only physically group appearance-atomic nodes that are consecutive in paint orde
 
 ## Text contract
 
+- Inventory every visible text occurrence before tracing. Repeated identical labels are separate manifest entries with separate IDs and coordinates. Inspect canonical `cleaned.png` at full detail before Illustrator playback; if any readable source glyph remains, correct the manifest or mask and prepare again.
 - Require `coordinate_space` in schema 2.0 manifests. Legacy schema 1.0 without it means `pixel`; masking and insertion must use the same validated contract.
+- Prefer glyph boxes or glyph polygons. When only a bbox is available, synthesize per-glyph exclusion boxes and capture nearby glyph-like components instead of inpainting one large rectangle.
 - Validate text count, literal content, coordinates, font/style, and glyph coverage before Illustrator playback. File-system scanning is a fast glyph preflight; `app.textFonts` in the already-open Illustrator instance is the final font authority. Missing fonts or glyphs are fatal; never substitute tofu or an unapproved fallback.
 - Store editable `TextFrame` entries with `runs[]` for mixed font, size, color, tracking, horizontal/vertical scale, and `baselineShift`.
 - Validate chemical subscripts/superscripts, Greek letters, and scientific symbols individually.
-- Insert text at canonical coordinates and recorded paint order. Never trace normal text or convert it to outlines.
+- Insert each manifest entry exactly once as one Illustrator `TextFrame`, including multiline labels. Trace only the cleaned exclusion result; never trace normal text or convert it to outlines. Fail when a frame is missing, duplicated, unmanaged, or differs from the manifest.
 
 ## Illustrator behavior
 
@@ -105,6 +107,7 @@ Do not report success until:
 - canonical dimensions and hashes exist, and cleanup changed no pixel outside the text mask;
 - the routed engine completed without unexpected raster nodes;
 - all text, fonts, glyphs, runs, coordinates, and paint order validate;
+- the text-knockout report identifies the cleaned canonical trace input, and the live-text report proves one manifest entry equals one matching `TextFrame` with no duplicate or unmanaged normal text;
 - `小红书：费思量` was the first visible job object, remains editable, and occurs once;
 - existing target artwork is unchanged;
 - the final AI is saved and a temporary canonical-size QA document/board was exported independently;

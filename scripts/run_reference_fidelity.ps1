@@ -44,8 +44,9 @@ $sceneBuilder = Join-Path $PSScriptRoot 'build_semantic_scene.py'
 $qaCompare = Join-Path $PSScriptRoot 'qa_compare.py'
 $semanticQaGate = Join-Path $PSScriptRoot 'apply_semantic_qa.py'
 $semanticEditQa = Join-Path $PSScriptRoot 'semantic_edit_qa.py'
+$liveTextValidator = Join-Path $PSScriptRoot 'validate_live_text_layer.py'
 $pythonResolver = Join-Path $PSScriptRoot 'resolve-python.ps1'
-foreach ($required in @($runtimeResolver, $runtimePath, $sceneBuilder, $qaCompare, $semanticQaGate, $semanticEditQa, $pythonResolver)) {
+foreach ($required in @($runtimeResolver, $runtimePath, $sceneBuilder, $qaCompare, $semanticQaGate, $semanticEditQa, $liveTextValidator, $pythonResolver)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing runtime file: $required" }
 }
 . $runtimeResolver
@@ -73,6 +74,7 @@ $semanticQaPng = Join-Path $jobPath "$stem-semantic-qa.png"
 $semanticQaReport = Join-Path $jobPath "$stem-semantic-qa-report.json"
 $semanticEditQaPng = Join-Path $jobPath "$stem-semantic-edit-qa.png"
 $semanticEditQaReport = Join-Path $jobPath "$stem-semantic-edit-qa-report.json"
+$liveTextReport = Join-Path $jobPath "$stem-live-text-report.json"
 $resultJson = Join-Path $jobPath "$stem-reference-result.json"
 $semanticManifestPath = ''
 if (-not [string]::IsNullOrWhiteSpace($SemanticManifest)) { $semanticManifestPath = (Resolve-Path -LiteralPath $SemanticManifest).Path }
@@ -147,6 +149,11 @@ try {
     $cacheParts = @(@($nativeCache, $nativeIndex, $QaPng) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
     if ($cacheParts.Count -notin @(0, 3)) { throw 'Native cache is incomplete; use a new job directory.' }
     if ($cacheParts.Count -eq 0) { Invoke-ReferenceRuntime 'build-cache' | Out-Null }
+    Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @(
+        '-X', 'utf8', $liveTextValidator, '--manifest', $manifestPath,
+        '--cache', $nativeIndex, '--report', $liveTextReport
+    ) | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Native live-text uniqueness gate failed before playback. See $liveTextReport" }
     $nativeIndexHeader = Get-Content -Raw -LiteralPath $nativeIndex -Encoding UTF8 | ConvertFrom-Json
     if ([string]$nativeIndexHeader.schema_version -ne '2.0' -or @($nativeIndexHeader.transfer_batches).Count -lt 1) {
         throw 'Native cache predates semantic render-node separation; use a new job directory.'
@@ -197,6 +204,7 @@ try {
     $result | Add-Member -NotePropertyName semantic_edit_qa_png -NotePropertyValue $(if (Test-Path -LiteralPath $semanticEditQaPng) { $semanticEditQaPng } else { $null }) -Force
     $result | Add-Member -NotePropertyName semantic_edit_qa_report -NotePropertyValue $semanticEditQaReport -Force
     $result | Add-Member -NotePropertyName semantic_edit_object_id -NotePropertyValue $semanticEditObjectId -Force
+    $result | Add-Member -NotePropertyName live_text_report -NotePropertyValue $liveTextReport -Force
     $result | ConvertTo-Json -Compress -Depth 8
 } finally {
     if ($null -ne $illustrator) { [Runtime.InteropServices.Marshal]::ReleaseComObject($illustrator) | Out-Null }
