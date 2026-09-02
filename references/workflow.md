@@ -9,6 +9,7 @@ Build a target-specific text manifest before cleanup. Inventory every visible oc
 ## 2. Route the rendering mode
 
 - `flat-science`: sparse colors, hard edges, solid fills, ordinary line art.
+- `native-illustrator`: semantically decomposable scientific illustrations that should be rebuilt as intentionally authored Illustrator contours, structural lines, fills, gradients, shadows, highlights, and features.
 - `reference-fidelity`: gradients, watercolor, alpha, texture, fine lines, or dense particles.
 - `auto`: measure the canonical source and choose; uncertainty goes to fidelity.
 
@@ -25,6 +26,10 @@ Vectorize the complete cleaned image locally, merge live `<text>/<tspan>` entrie
 Place the cleaned canonical image in a temporary canonical-size Illustrator document. Apply the localized High Fidelity Photo preset, Expand, reject remaining raster/placed/plugin objects, and save the expanded artwork as immutable `.ai`. Write a lightweight native index and playback state; do not serialize native styling into the flat JSON model.
 
 Before transfer, build `semantic-scene.json` and `playback-plan.json` independently. The native index owns render nodes and paint order; the scene owns logical objects and relations; the plan owns only batching and resume state.
+
+### Authored native Illustrator scene
+
+For `native-illustrator`, produce final semantic Bézier objects in canonical top-left pixel coordinates. Compile them into immutable `illustrator-scene.json`; compile draft contours and the visible outline/line/fill/shading sequence separately into `illustrator-playback-plan.json`. The Illustrator runtime materializes `PathItem`/`CompoundPathItem` geometry with explicit anchors and control handles, then restores live text from the text manifest. Never introduce PowerPoint or Office runtime objects.
 
 ## 4. Validate and restore text
 

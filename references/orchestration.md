@@ -20,9 +20,10 @@ Do not put the changing job-state file itself in the ledger. The final result po
 
 `build_channel_plan.py` creates `<job>-channel-plan.json` from the canonical image, text manifest, global mode report, and optional semantic manifest.
 
-- `renderer` or `render_mode` on a semantic object is authoritative when it is one of `flat-science`, `reference-fidelity`, `native-vector`, or `live-text`.
+- `renderer` or `render_mode` on a semantic object is authoritative when it is one of `flat-science`, `reference-fidelity`, `native-illustrator`, `native-vector`, or `live-text`. `native-vector` normalizes to `native-illustrator` in new plans.
 - Otherwise, semantic type and local crop metrics select a candidate renderer.
 - Text always uses `live-text`.
+- A supplied `-NativeSceneManifest` binds the job to the semantic-path producer hash and selects `native-illustrator`; without that manifest, auto routing does not invent authored paths.
 - If all non-text channels resolve to one engine, `recommended_execution_mode` may refine the global auto decision.
 - If flat and fidelity channels coexist, the ordinary default remains global fidelity. Mixed execution requires explicit `-EnableHybrid` and all safety gates in [hybrid-routing.md](hybrid-routing.md).
 

@@ -78,7 +78,7 @@ def route(metrics: dict, requested: str, profile: dict) -> tuple[str, list[str],
 def main() -> int:
     parser = argparse.ArgumentParser(description="Route a reference to flat-science or reference-fidelity.")
     parser.add_argument("--image", type=Path, required=True)
-    parser.add_argument("--mode", choices=("auto", "flat-science", "reference-fidelity"), default="auto")
+    parser.add_argument("--mode", choices=("auto", "flat-science", "reference-fidelity", "native-illustrator"), default="auto")
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--profile", type=Path, default=Path(__file__).resolve().parent.parent / "profiles" / "routing.json")
     args = parser.parse_args()

@@ -8,6 +8,8 @@
 
 Never use playback batch IDs as Illustrator object hierarchy. Never reorder render nodes to consolidate a semantic object.
 
+For `native-illustrator`, the semantic path producer declares logical membership before rendering. Final path objects keep independent `semantic_id`, `paint_order`, and playback action IDs. Only members with explicit `physical_group_safety`, consecutive paint order, and passing canonical render invariance may become a physical Illustrator group.
+
 ## Semantic manifest
 
 Create this before tracing from the canonical reference. Default to medium granularity: panels and functional modules, subjects such as mouse/cell/tissue/hydrogel, meaningful subparts such as membrane/organelles/particles, chemical structures, insets, connectors, and editable text.

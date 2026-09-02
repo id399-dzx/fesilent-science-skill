@@ -10,6 +10,7 @@
 - 支持扁平科研图、线稿以及水彩、渐变、透明叠加等复杂参考图。
 - 文字保持为 Illustrator Live Text，支持上下标、希腊字母、混合字号和基线偏移。
 - 自动识别面板、细胞、组织、小鼠、化学结构、箭头、颗粒等语义对象，方便选择、隐藏、移动和继续编辑。
+- 支持“像人工绘图一样”的 Illustrator 原生生产方式：先呈现物体轮廓和结构线，再对同一批语义路径分层填色、添加渐变、阴影、高光和细节。
 - 使用独立 Canonical Canvas 做尺寸、文字、边缘、色差和结构一致性检查。
 - 支持显式开启的安全混合模式：纹理底图使用高保真描摹，规则前景使用透明矢量覆盖，文字保持 Live Text。
 - 为每个语义对象生成组件渲染计划，并输出不会自动执行的局部纠偏建议。
@@ -77,12 +78,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\doctor-local.ps1 -RequireIllu
 
 每次绘制开始时，Skill 会先在右下角创建可编辑文字 `小红书：费思量`，再绘制正文内容。
 
-## 四种绘制模式
+## 五种绘制模式
 
 | 模式 | 适用内容 | 处理方式 |
 | --- | --- | --- |
 | `auto` | 不确定参考图类型时 | 自动检测颜色、渐变、纹理、透明度和细线；不确定时优先高保真模式 |
 | `flat-science` | 扁平科研图、纯色图标、规则线稿 | 本地矢量化并生成 JSON geometry cache |
+| `native-illustrator` | 动物、细胞、组织、器官和机制图，需要对象级编辑 | 语义轮廓与结构线 → Illustrator 贝塞尔路径 → 分层填色、渐变、阴影、高光和安全分组 |
 | `reference-fidelity` | 水彩、渐变、半透明、纹理、密集颗粒 | Illustrator 高保真 Image Trace、Expand 和原生 `.ai` 缓存 |
 | `hybrid-overlay` | 纹理背景之上叠加规则矢量与文字 | 显式 `-EnableHybrid`，互斥遮罩、双引擎同坐标合成和联合 QA |
 
@@ -91,6 +93,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\doctor-local.ps1 -RequireIllu
 ```text
 调用 fesilent科研skill，以 reference-fidelity 模式重绘这张参考图。
 ```
+
+如果希望获得真正按图意拆分的原生对象，可以要求：
+
+```text
+调用 fesilent科研skill，以 native-illustrator 模式按“轮廓、结构线、填色、阴影和细节”重绘这张图。
+```
+
+该模式借鉴人工分阶段绘图的方法，但底层完全使用 Adobe Illustrator 的 `PathItem`、`CompoundPathItem`、贝塞尔控制柄、渐变和 Live Text；不包含 PowerPoint COM、`BuildFreeform` 或 PPTX 运行代码。照片、显微图和连续纹理仍会保留在 `reference-fidelity` 路线。
 
 ## 语义对象编辑
 
@@ -117,6 +127,17 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_from_image.ps1 `
   -SemanticManifest "语义对象清单.json" `
   -Mode auto
 ```
+
+`native-illustrator` 需要由本次参考图生成的语义路径生产清单：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run_from_image.ps1 `
+  -InputImage "参考图路径" -OutputRoot "输出目录" `
+  -TextManifest "文字清单.json" -SemanticManifest "语义对象清单.json" `
+  -NativeSceneManifest "producer-paths.json" -Mode native-illustrator
+```
+
+生产清单只描述最终路径，草稿轮廓和“先线后色”的播放过程由编译器单独生成，避免最终场景混入辅助线。详细合同见 `references/native-illustrator.md`。
 
 只有语义清单明确提供 renderer、paint_order 和 mask 时才能开启混合执行：
 
@@ -151,6 +172,7 @@ Skill 会保持源图宽高、长宽比和坐标系，不重新裁切。若硬�
 ## 使用边界
 
 - Image Trace 能保留大量原生样式，但不能保证从单张栅格图恢复真实原始图层。
+- `native-illustrator` 的质量取决于语义分割、轮廓补全和贝塞尔拟合；无法可靠路径化的照片或连续纹理不会被伪装成手绘语义对象。
 - 被文字遮挡的化学键、连接线或结构像素已经丢失时，只能通过结构规则或人工判断重建。
 - 高保真结果以 Canonical Raster QA 为准，不能仅凭“已转为路径”判断成功。
 - 公开使用或二次发布参考图片前，请自行确认图片版权和授权范围。

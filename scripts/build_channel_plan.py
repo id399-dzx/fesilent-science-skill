@@ -15,7 +15,7 @@ from route_mode import rgba_metrics, route
 
 FLAT_TYPES = {"arrow", "connector", "frame", "line", "diagram", "flowchart", "chemical_structure", "molecule", "icon", "legend", "scale_bar"}
 FIDELITY_TYPES = {"microscopy", "micrograph", "photo", "tissue", "watercolor", "texture", "heatmap", "density", "particle_field"}
-RENDERERS = {"flat-science", "reference-fidelity", "live-text", "native-vector"}
+RENDERERS = {"flat-science", "reference-fidelity", "native-illustrator", "live-text", "native-vector"}
 
 
 def load_document(path: Path | None) -> dict:
@@ -86,8 +86,8 @@ def main() -> int:
     if text_count:
         channels.append({"id": "editable-text", "type": "text", "bbox": [0, 0, width, height], "renderer": "live-text",
                          "reasons": ["text-contract"], "text_element_count": text_count, "paint_order": None, "mask_ref": None})
-    body_renderers = sorted({channel["renderer"] for channel in channels if channel["renderer"] in {"flat-science", "reference-fidelity", "native-vector"}})
-    normalized_body = {"flat-science" if renderer == "native-vector" else renderer for renderer in body_renderers}
+    body_renderers = sorted({channel["renderer"] for channel in channels if channel["renderer"] in {"flat-science", "reference-fidelity", "native-illustrator", "native-vector"}})
+    normalized_body = {"native-illustrator" if renderer == "native-vector" else renderer for renderer in body_renderers}
     mixed = len(normalized_body) > 1
     recommended = next(iter(normalized_body)) if len(normalized_body) == 1 else global_mode
     document = {"schema_version": "1.0", "canvas": {"width": width, "height": height, "coordinate_space": "pixel"},

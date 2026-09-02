@@ -14,13 +14,22 @@
 
 像素不变量比较解码后的 canonical RGBA，而非 PNG 压缩字节。
 
-## 3. 三模式
+## 3. 四种核心模式
 
 - `flat-science`：纯色路径、线稿和扁平科研图，使用现有本地颜色区域追踪器及 JSON geometry cache。
+- `native-illustrator`：先按语义对象生成轮廓、结构线、颜色区域、阴影、高光和细节，再用 Illustrator 原生 `PathItem`、`CompoundPathItem`、贝塞尔控制柄、渐变、透明度和混合模式绘制。最终场景与草稿/播放过程严格分离。
 - `reference-fidelity`：允许并尽量保留渐变、透明度、纹理、细线、复杂颜色与分组，使用 Illustrator High Fidelity Photo Image Trace、Expand 和 native AI cache。
 - `auto`：根据色彩基数、渐变面积、局部方差、纹理、alpha 和半透明证据路由；不确定时选忠实模式。
 
 只有 `flat-science` 受纯白背景、纯色填充和避免纹理等风格约束。复刻参考图时不得用这些规则覆盖原图风格。
+
+`native-illustrator` 只借鉴“先轮廓和结构线、再分层填色”的绘图方法，不得引入 PowerPoint COM、`BuildFreeform`、PPTX 对象或 Office 审计合同。照片、显微图和连续纹理不得强制进入该模式。
+
+### 3.1 native-illustrator 场景
+
+生产器输出 `illustrator-semantic-paths-1.0`，只包含最终对象：稳定 ID、semantic ID、role、唯一 paint order、`M/L/C/Z` 绝对路径、填充/描边、渐变、透明度、混合模式和推断来源。普通文字只来自本次文字清单。
+
+编译器生成互相独立的 `illustrator-scene.json` 与 `illustrator-playback-plan.json`。前者不得包含草稿线；后者按“草稿轮廓 → 隐藏物化 → paint order → 轮廓 → 结构线 → 基础填色 → 阴影/高光 → 细节 → 清草稿 → 安全分组 → live text → audit”执行。物理分组仍须满足 paint order 连续、显式安全和 canonical 重绘不变。
 
 ## 4. 确定性去字
 

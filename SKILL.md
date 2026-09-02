@@ -1,6 +1,6 @@
 ---
 name: fesilent-science-skill
-description: Create, reconstruct, and append editable scientific vector figures with live editable text in the user's currently open Adobe Illustrator document. Supports flat scientific diagrams and high-fidelity reference reconstruction with canonical-canvas QA, local-only tracing, native Illustrator caches, and preservation of existing artwork.
+description: Create, reconstruct, and append editable scientific vector figures with live editable text in the user's currently open Adobe Illustrator document. Supports intentionally authored semantic Bezier paths, flat diagrams, and high-fidelity reference reconstruction with canonical-canvas QA and preservation of existing artwork.
 ---
 
 # fesilent科研skill
@@ -8,11 +8,12 @@ description: Create, reconstruct, and append editable scientific vector figures 
 Reconstruct scientific figures locally in the user's already-open Adobe Illustrator document. Choose the rendering mode before cleanup or tracing:
 
 - `flat-science`: solid-fill scientific diagrams and line art using the JSON geometry cache.
+- `native-illustrator`: references that should be rebuilt like an illustrator would draw them—semantic silhouettes, structural lines, layered fills, gradients, shadows, highlights, and details—using native Illustrator paths rather than traced color fragments.
 - `reference-fidelity`: references containing gradients, watercolor, transparency, texture, fine linework, or dense particles, using Illustrator High Fidelity Photo Image Trace and an immutable native `.ai` cache.
 - `auto`: inspect the canonical reference and prefer `reference-fidelity` when classification is uncertain.
 - `hybrid-overlay`: opt-in execution for a verified fidelity base followed by flat/native overlays and live text; select it only through `auto -EnableHybrid` after its mask, paint-order, and transform gates pass.
 
-Read [references/workflow.md](references/workflow.md), [references/workflow-spec.md](references/workflow-spec.md), [references/illustrator-runtime.md](references/illustrator-runtime.md), and [references/orchestration.md](references/orchestration.md) before execution. Read [references/hybrid-routing.md](references/hybrid-routing.md) only for mixed execution. For editable object recognition, also read [references/semantic-scene.md](references/semantic-scene.md). Read [references/text-manifest.md](references/text-manifest.md) when creating or validating text, and [references/qa-baselines.md](references/qa-baselines.md) before choosing thresholds.
+Read [references/workflow.md](references/workflow.md), [references/workflow-spec.md](references/workflow-spec.md), [references/illustrator-runtime.md](references/illustrator-runtime.md), and [references/orchestration.md](references/orchestration.md) before execution. Read [references/native-illustrator.md](references/native-illustrator.md) before producing or playing semantic Bezier paths. Read [references/hybrid-routing.md](references/hybrid-routing.md) only for mixed execution. For editable object recognition, also read [references/semantic-scene.md](references/semantic-scene.md). Read [references/text-manifest.md](references/text-manifest.md) when creating or validating text, and [references/qa-baselines.md](references/qa-baselines.md) before choosing thresholds.
 
 ## Public-response contract
 
@@ -48,6 +49,14 @@ Always build `channel-plan.json` after global routing. A unanimous non-text plan
 ### flat-science
 
 Use `vectorize_local.py`, restore live text in the Master SVG, parse once with `prepare_geometry_cache.py`, and play 20–50 consecutive atoms per ordinary batch through one Illustrator connection. Freeze the target artboard index, rectangle, scale, and origin before the first batch; resume must reuse them and fail if the artboard changed. This mode supports solid fills/strokes and ordinary path opacity. It is not a high-fidelity watercolor renderer.
+
+### native-illustrator
+
+Use this mode when object-level editability matters more than retaining thousands of traced color fragments. Analyze the canonical reference into semantic subjects and meaningful subparts, then produce `illustrator-semantic-paths-1.0` with final absolute `M/L/C/Z` geometry, cubic control handles, native styles, logical membership, dependencies, and unique paint order. Ordinary text belongs only to the text manifest.
+
+Compile the final scene with `compile_native_illustrator_scene.py` and the canonical text manifest so physical grouping also accounts for text interleaving. Keep transient draft guides and the observable contour/line/fill/shading sequence only in `illustrator-playback-plan.json`; never put drawing performance state into the final scene. Play through `run_native_illustrator.ps1`, which creates native `PathItem`/`CompoundPathItem` objects, gradients, opacity, blend modes, editable text, stable notes, and safe contiguous semantic groups.
+
+This mode adapts an artificial drawing sequence to Illustrator; it does not use or copy the PowerPoint object model. Do not emit PowerPoint COM, `BuildFreeform`, PPTX objects, or Office audit contracts. Route microscopy, photography, continuous texture, and path-overbudget regions to `reference-fidelity` instead of pretending they are manually authored paths.
 
 ### reference-fidelity
 
@@ -96,6 +105,18 @@ powershell -ExecutionPolicy Bypass -File scripts/run_from_image.ps1 `
   -Mode auto
 ```
 
+For an intentionally authored Illustrator reconstruction, first create a target-specific semantic path producer manifest, then run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/run_from_image.ps1 `
+  -InputImage SOURCE_IMAGE `
+  -OutputRoot OUTPUT_ROOT `
+  -TextManifest TEXT_MANIFEST `
+  -SemanticManifest SEMANTIC_MANIFEST `
+  -NativeSceneManifest PRODUCER_PATHS_JSON `
+  -Mode native-illustrator
+```
+
 For a mixed semantic manifest that satisfies [references/hybrid-routing.md](references/hybrid-routing.md), add `-EnableHybrid`. Without this explicit switch, mixed detection remains a safe fidelity fallback.
 
 Use `-CandidateCleaned` only as a masked cleanup candidate. Use `-PreserveOneToOne` when the target document is itself the canonical-size QA canvas. Use `-QaThresholds` only with a calibrated profile for the relevant figure class.
@@ -106,6 +127,7 @@ Do not report success until:
 
 - canonical dimensions and hashes exist, and cleanup changed no pixel outside the text mask;
 - the routed engine completed without unexpected raster nodes;
+- native-illustrator jobs contain only final semantic paths in `illustrator-scene.json`, leave no transient draft objects, preserve the independent paint order, and pass the native `PathItem`/`CompoundPathItem` audit;
 - all text, fonts, glyphs, runs, coordinates, and paint order validate;
 - the text-knockout report identifies the cleaned canonical trace input, and the live-text report proves one manifest entry equals one matching `TextFrame` with no duplicate or unmanaged normal text;
 - `小红书：费思量` was the first visible job object, remains editable, and occurs once;

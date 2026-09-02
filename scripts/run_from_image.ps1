@@ -9,7 +9,8 @@ param(
     [string]$TextManifest = '',
     [string]$CandidateCleaned = '',
     [string]$SemanticManifest = '',
-    [ValidateSet('auto', 'flat-science', 'reference-fidelity')]
+    [string]$NativeSceneManifest = '',
+    [ValidateSet('auto', 'flat-science', 'reference-fidelity', 'native-illustrator')]
     [string]$Mode = 'auto',
     [ValidateSet('center', 'top-center', 'left-center', 'bottom-center', 'bottom-right', 'top-right', 'bottom-left', 'top-left')]
     [string]$Placement = 'center',
@@ -86,12 +87,17 @@ $vectorizer = Join-Path $PSScriptRoot 'vectorize-local.ps1'
 $textMerger = Join-Path $PSScriptRoot 'merge_live_text.py'
 $liveTextValidator = Join-Path $PSScriptRoot 'validate_live_text_layer.py'
 $referenceRunner = Join-Path $PSScriptRoot 'run_reference_fidelity.ps1'
-foreach ($required in @($allocator, $prepareReference, $routeMode, $channelPlanner, $jobContract, $hybridRunner, $differenceLocalizer, $qaCompare, $fontValidator, $illustratorFontValidator, $flatRunner, $vectorizer, $textMerger, $liveTextValidator, $referenceRunner)) {
+$nativeCompiler = Join-Path $PSScriptRoot 'compile_native_illustrator_scene.py'
+$nativeRunner = Join-Path $PSScriptRoot 'run_native_illustrator.ps1'
+foreach ($required in @($allocator, $prepareReference, $routeMode, $channelPlanner, $jobContract, $hybridRunner, $differenceLocalizer, $qaCompare, $fontValidator, $illustratorFontValidator, $flatRunner, $vectorizer, $textMerger, $liveTextValidator, $referenceRunner, $nativeCompiler, $nativeRunner)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing required runtime file: $required" }
 }
 
 try {
     $inputPath = (Resolve-Path -LiteralPath $InputImage).Path
+    $nativeScenePath = ''
+    if (-not [string]::IsNullOrWhiteSpace($NativeSceneManifest)) { $nativeScenePath = (Resolve-Path -LiteralPath $NativeSceneManifest).Path }
+    if ($Mode -eq 'native-illustrator' -and [string]::IsNullOrWhiteSpace($nativeScenePath)) { throw 'native-illustrator mode requires -NativeSceneManifest.' }
     $outputRootPath = [IO.Path]::GetFullPath($OutputRoot)
     New-Item -ItemType Directory -Force -Path $outputRootPath | Out-Null
     if ([string]::IsNullOrWhiteSpace($ResumeJob)) {
@@ -110,7 +116,7 @@ try {
     $jobStatePath = Join-Path $jobRoot "$baseName-job-state.json"
     $jobLedgerPath = Join-Path $jobRoot "$baseName-artifact-ledger.json"
     $resultPath = Join-Path $jobRoot "$baseName-result.json"
-    $contractRequestedMode = if ($EnableHybrid) { "$Mode+hybrid" } else { $Mode }
+    $contractRequestedMode = if ($EnableHybrid) { "$Mode+hybrid" } elseif (-not [string]::IsNullOrWhiteSpace($nativeScenePath)) { "$Mode+native-illustrator" } else { $Mode }
     Invoke-JobContract @('init', '--state', $jobStatePath, '--ledger', $jobLedgerPath, '--job-id', $baseName, '--source', $inputPath, '--requested-mode', $contractRequestedMode) | Out-Null
     $jobContractInitialized = $true
     if (-not [string]::IsNullOrWhiteSpace($ResumeJob)) {
@@ -159,6 +165,7 @@ Add-Artifact 'text-mask' $textMask 'prepare_reference.py'
 Add-Artifact 'text-knockout-report' $textKnockoutReport 'prepare_reference.py'
 Add-Artifact 'text-manifest' $canonicalTextManifest 'prepare_reference.py'
 Add-Artifact 'cleanup-report' $cleanupReport 'prepare_reference.py'
+if (-not [string]::IsNullOrWhiteSpace($nativeScenePath)) { Add-Artifact 'native-illustrator-producer' $nativeScenePath 'user-or-vision-producer' }
 Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $routeMode, '--image', $canonicalPng, '--mode', $Mode, '--report', $modeReport) | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Mode routing failed.' }
 $channelArguments = @('-X', 'utf8', $channelPlanner, '--image', $canonicalPng, '--mode-report', $modeReport, '--text-manifest', $canonicalTextManifest, '--output', $channelPlan)
@@ -168,6 +175,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Component channel routing failed.' }
 $channelDocument = Get-Content -Raw -LiteralPath $channelPlan -Encoding UTF8 | ConvertFrom-Json
 $selectedMode = [string]$channelDocument.recommended_execution_mode
 if ($EnableHybrid -and [bool]$channelDocument.mixed_routing_detected) { $selectedMode = 'hybrid-overlay' }
+if (-not [string]::IsNullOrWhiteSpace($nativeScenePath)) { $selectedMode = 'native-illustrator' }
 Add-Artifact 'mode-report' $modeReport 'route_mode.py'
 Add-Artifact 'channel-plan' $channelPlan 'build_channel_plan.py'
 Advance-Job 'ROUTED' $selectedMode
@@ -192,6 +200,66 @@ if ($DryRun) {
 & $illustratorFontValidator -Manifest $canonicalTextManifest -Report $illustratorFontReport | Out-Null
 Add-Artifact 'illustrator-font-report' $illustratorFontReport 'validate-illustrator-fonts.ps1'
 Advance-Job 'RENDERING' $selectedMode
+
+if ($selectedMode -eq 'native-illustrator') {
+    if ([string]::IsNullOrWhiteSpace($nativeScenePath)) { throw 'The native Illustrator renderer requires a semantic path producer manifest.' }
+    $nativeRoot = Join-Path $jobRoot 'native-illustrator'
+    New-Item -ItemType Directory -Force -Path $nativeRoot | Out-Null
+    $compileOutput = Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $nativeCompiler, '--producer-manifest', $nativeScenePath, '--text-manifest', $canonicalTextManifest, '--output-dir', $nativeRoot)
+    if ($LASTEXITCODE -ne 0) { throw "Native Illustrator scene compilation failed: $compileOutput" }
+    $compiledScene = Join-Path $nativeRoot 'illustrator-scene.json'
+    $compiledPlan = Join-Path $nativeRoot 'illustrator-playback-plan.json'
+    $compileReport = Join-Path $nativeRoot 'illustrator-compile-report.json'
+    $sceneDocument = Get-Content -Raw -LiteralPath $compiledScene -Encoding UTF8 | ConvertFrom-Json
+    $canvasDocument = Get-Content -Raw -LiteralPath $canonicalCanvas -Encoding UTF8 | ConvertFrom-Json
+    if ([double]$sceneDocument.coordinate_system.width -ne [double]$canvasDocument.width -or [double]$sceneDocument.coordinate_system.height -ne [double]$canvasDocument.height) {
+        throw 'Native Illustrator semantic paths must use the exact canonical canvas dimensions.'
+    }
+    $outputAi = Join-Path $jobRoot "$baseName.ai"
+    $qaPng = Join-Path $jobRoot "$baseName.png"
+    $nativePlaybackRoot = Join-Path $nativeRoot 'runtime'
+    $nativeArguments = @{
+        Scene = $compiledScene; PlaybackPlan = $compiledPlan; TextManifest = $canonicalTextManifest
+        WorkDir = $nativePlaybackRoot; OutputAi = $outputAi; QaPng = $qaPng; JobId = $baseName
+        Placement = $Placement; MaxWidthFraction = $MaxWidthFraction; MaxHeightFraction = $MaxHeightFraction; DelayMs = $DelayMs
+    }
+    if ($PreserveOneToOne) { $nativeArguments.PreserveOneToOne = $true }
+    $nativeResult = & $nativeRunner @nativeArguments | ConvertFrom-Json
+    Advance-Job 'RENDERED' $selectedMode
+    Add-Artifact 'native-illustrator-scene' $compiledScene 'compile_native_illustrator_scene.py'
+    Add-Artifact 'native-illustrator-playback-plan' $compiledPlan 'compile_native_illustrator_scene.py'
+    Add-Artifact 'native-illustrator-compile-report' $compileReport 'compile_native_illustrator_scene.py'
+    Add-Artifact 'native-illustrator-playback-state' ([string]$nativeResult.playback_state) 'run_native_illustrator.ps1'
+    Add-Artifact 'native-illustrator-audit' ([string]$nativeResult.audit_report) 'native_illustrator_runtime.jsx'
+    Add-Artifact 'final-ai' ([string]$nativeResult.ai) 'run_native_illustrator.ps1'
+    Add-Artifact 'canonical-qa-render' ([string]$nativeResult.qa_png) 'native_illustrator_runtime.jsx'
+    $qaReport = Join-Path $jobRoot "$baseName-qa-report.json"
+    $qaArgs = @('-X', 'utf8', $qaCompare, '--reference', $canonicalPng, '--render', ([string]$nativeResult.qa_png), '--report', $qaReport)
+    if (-not [string]::IsNullOrWhiteSpace($SemanticManifest)) { $qaArgs += @('--regions', (Resolve-Path -LiteralPath $SemanticManifest).Path) }
+    if (-not [string]::IsNullOrWhiteSpace($QaThresholds)) { $qaArgs += @('--thresholds', (Resolve-Path -LiteralPath $QaThresholds).Path) }
+    Invoke-FesilentPython -Runtime $pythonRuntime -Arguments $qaArgs | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Native Illustrator canonical QA failed. See $qaReport" }
+    Add-Artifact 'qa-report' $qaReport 'qa_compare.py'
+    $differencePlan = $null
+    if (-not [string]::IsNullOrWhiteSpace($SemanticManifest)) {
+        $differencePlan = Join-Path $jobRoot "$baseName-correction-plan.json"
+        Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $differenceLocalizer, '--reference', $canonicalPng, '--render', ([string]$nativeResult.qa_png), '--regions', (Resolve-Path -LiteralPath $SemanticManifest).Path, '--qa-report', $qaReport, '--output', $differencePlan) | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Native Illustrator semantic difference localization failed.' }
+        Add-Artifact 'correction-plan' $differencePlan 'localize_semantic_differences.py'
+    }
+    Advance-Job 'QA_PASSED' $selectedMode
+    $finalResult = [ordered]@{
+        ok = $true; mode = 'draw'; selected_mode = $selectedMode; base_name = $baseName; job_root = $jobRoot
+        canonical_canvas = $canonicalCanvas; canonical_png = $canonicalPng; cleaned_png = $cleanedPng
+        text_manifest = $canonicalTextManifest; text_core_mask = $textCoreMask; text_mask = $textMask; text_knockout_report = $textKnockoutReport
+        illustrator_scene = $compiledScene; playback_plan = $compiledPlan; compile_report = $compileReport
+        playback_state = $nativeResult.playback_state; native_audit = $nativeResult.audit_report
+        ai = $nativeResult.ai; png = $nativeResult.qa_png; qa_report = $qaReport; correction_plan = $differencePlan
+        job_state = $jobStatePath; artifact_ledger = $jobLedgerPath; result = $resultPath
+    }
+    Complete-Job $finalResult
+    exit 0
+}
 
 if ($selectedMode -eq 'hybrid-overlay') {
     if ([string]::IsNullOrWhiteSpace($SemanticManifest)) { throw 'Hybrid execution requires a target-specific semantic manifest.' }

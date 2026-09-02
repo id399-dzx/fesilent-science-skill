@@ -45,6 +45,7 @@ $requiredFiles = @(
     'build_semantic_scene.py', 'apply_semantic_qa.py', 'semantic_edit_qa.py',
     'semantic-editor.ps1', 'semantic_editor.jsx',
     'run_from_image.ps1', 'resolve-illustrator.ps1', 'requirements.txt',
+    'compile_native_illustrator_scene.py', 'run_native_illustrator.ps1', 'native_illustrator_runtime.jsx', 'test_native_illustrator_compiler.py',
     '..\runtime-lock.json', '..\profiles\routing.json'
 )
 foreach ($file in $requiredFiles) {

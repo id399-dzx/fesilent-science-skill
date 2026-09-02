@@ -27,6 +27,12 @@ Image Trace can detect linear gradients and overlapping paths in current Illustr
 
 Every final top-level fragment receives a stable semantic name, `PageItem.note`, and tag. Non-contiguous fragments retain their real z-order and are selected together through `semantic-editor.ps1`; never move them into one physical parent merely to clean up the Layers panel.
 
+## Native semantic-path runtime
+
+`native_illustrator_runtime.jsx` consumes the compiled final scene and its separate playback plan. It maps canonical top-left pixels to Illustrator coordinates, creates native `PathItem` or `CompoundPathItem` objects, assigns explicit anchor/left/right Bézier directions, and applies solid or gradient fills, strokes, opacity, supported blend modes, and live text.
+
+The first action freezes the active artboard rectangle, scale, origin, target-document name, and scene hash in `native-illustrator-state.json`. Resume rejects a changed scene, target document, or artboard. Action IDs are idempotent; stable object names and notes preserve semantic membership independently of playback order. The runtime uses no PowerPoint or Office API.
+
 ## Text runtime
 
 Both modes create live `TextFrame` objects. A frame may contain `runs[]` with separate font/style, size, baseline shift, horizontal/vertical scale, fill, opacity, and tracking. Multiline content remains one frame. Before adding text, the reference runtime asserts that Image Trace produced no live text; afterwards it records a manifest-only live-text contract. `validate_live_text_layer.py` requires one matching frame per manifest ID and rejects missing, duplicate, unmanaged, or content-mismatched frames. File-system glyph preflight is followed by an authoritative `app.textFonts` probe in the connected Illustrator instance; runtime fallback is prohibited.

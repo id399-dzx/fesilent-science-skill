@@ -1,5 +1,5 @@
 {
-  "release": "2.5.0-local",
+  "release": "3.0.0-local",
   "platform": {
     "os": "Windows 10 or 11 x64",
     "powershell": ">=5.1",
@@ -20,7 +20,7 @@
     "skillId": "fesilent-science-skill"
   },
   "runtimeContracts": {
-    "modes": ["auto", "flat-science", "reference-fidelity", "hybrid-overlay"],
+    "modes": ["auto", "flat-science", "reference-fidelity", "native-illustrator", "hybrid-overlay"],
     "jobStateSchema": "1.0",
     "artifactLedgerSchema": "1.0",
     "channelPlanSchema": "1.0",
@@ -28,6 +28,10 @@
     "flatGeometryCacheSchema": 4,
     "flatPlaybackStateSchema": 5,
     "nativeCacheSchema": "2.0",
+    "nativeIllustratorProducerSchema": "illustrator-semantic-paths-1.0",
+    "nativeIllustratorSceneSchema": "native-illustrator-scene-1.0",
+    "nativeIllustratorPlaybackSchema": "native-illustrator-playback-1.0",
+    "nativeIllustratorStateSchema": "native-illustrator-state-1.0",
     "semanticSceneSchema": "1.0",
     "playbackPlanSchema": "1.0",
     "canonicalCanvasSchema": "1.0",
@@ -41,6 +45,7 @@
     "hybridTargetIdentity": "unique-open-document-name-locked-across-stages",
     "pathRecognition": "local-only",
     "referenceFidelityEngine": "Illustrator High Fidelity Photo Image Trace + Expand",
+    "nativeIllustratorEngine": "Illustrator PathItem/CompoundPathItem + Bezier handles + native gradient/live text",
     "routingProfile": "profiles/routing.json",
     "qaMetrics": ["SSIM-gray", "SSIM-RGB", "edge-recall", "edge-precision", "edge-F1", "CIEDE2000", "LPIPS-optional", "semantic-regions"],
     "semanticContracts": ["coverage=1.0", "unique-non-shared-membership", "paint-order-independent-from-batches", "canonical-grouping-gate", "edit-locality-QA"],

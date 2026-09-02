@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0-local — 2026-09-02
+
+- Added a true Adobe Illustrator `native-illustrator` backend inspired by an artist's contour/structural-line/fill workflow without using any PowerPoint or Office runtime.
+- Added the `illustrator-semantic-paths-1.0` producer contract, immutable final scene, separate transient playback plan, and resumable action state.
+- Added native `PathItem`/`CompoundPathItem` rendering with explicit Bézier handles, solid and gradient fills, strokes, opacity, supported blend modes, live text, semantic metadata, and safe contiguous grouping.
+- Added canonical-size Illustrator QA export, native-structure audit, compiler regression tests, mode routing, orchestration, and documentation.
+
 ## 2.5.0-local — 2026-08-31
 
 - Added adaptive per-glyph text knockout with anti-alias halos and bounded nearby-glyph component capture, avoiding both traced text fringes and oversized rectangular inpaint regions.
