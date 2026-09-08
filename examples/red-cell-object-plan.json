@@ -1,0 +1,14 @@
+{
+  "schema_version": "image-object-plan-1.0",
+  "review_status": "reviewed",
+  "source_sha256": "bde021856feb05ec093fd3df13ad2a5be56b771f4c6ae68af669873bc3b64492",
+  "canvas": [1279, 1698],
+  "object_id": "Red_Blood_Cell_01",
+  "evaluation_bbox": [80, 322, 195, 170],
+  "delivery": {"target": "native-vector", "whole_image_trace_allowed": false, "raster_texture_allowed": false},
+  "parts": [
+    {"id": "rbc.body", "role": "base_fill", "polygon": [[93,425],[99,397],[122,371],[155,351],[186,337],[214,333],[237,345],[255,364],[257,389],[245,414],[224,438],[197,460],[169,478],[141,478],[116,464],[99,448]], "gradient_axis": [[100,350],[244,465]], "exclude_samples": ["rbc.depression","rbc.rim_light"], "observed_structure": "Visible red cell silhouette at upper left of supplied cover", "inferred_structure": "Smooth subpixel boundary and continuous base color beneath separated highlights and depression"},
+    {"id": "rbc.depression", "role": "secondary_fill", "inside": "rbc.body", "polygon": [[111,409],[123,389],[148,371],[180,353],[208,345],[228,349],[233,363],[220,386],[196,410],[169,429],[143,436],[123,429]], "gradient_axis": [[145,358],[206,432]], "exclude_samples": ["rbc.rim_light"], "observed_structure": "Dark central recess bounded by an illuminated rim", "inferred_structure": "2D division of recess from rim; no recovery of physical depth"},
+    {"id": "rbc.rim_light", "role": "highlight", "inside": "rbc.body", "polygon": [[225,347],[238,354],[244,368],[242,383],[229,404],[210,423],[187,440],[161,451],[139,448],[123,438],[117,426],[127,433],[143,439],[163,439],[183,428],[205,410],[223,389],[231,368]], "gradient_axis": [[226,352],[135,445]], "observed_structure": "Pale elongated highlight along the visible rim", "inferred_structure": "Smoothed highlight region and opaque composited appearance; texture omitted"}
+  ]
+}

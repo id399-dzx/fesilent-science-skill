@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240">
+  <defs>
+    <linearGradient id="material" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFB8BA"/>
+      <stop offset="1" stop-color="#8E2647"/>
+    </linearGradient>
+    <clipPath id="bodyClip"><ellipse cx="130" cy="115" rx="95" ry="65"/></clipPath>
+  </defs>
+  <ellipse id="cell_body" cx="130" cy="115" rx="95" ry="65" fill="url(#material)"/>
+  <g id="cell_highlight" clip-path="url(#bodyClip)">
+    <path d="M30 70 C90 20 190 55 250 100 L220 110 C120 50 80 80 40 100 Z" fill="#FFFFFF" opacity="0.4"/>
+  </g>
+  <circle id="particle" cx="195" cy="100" r="12" fill="#FFC72D"/>
+  <text id="label" x="80" y="210" font-family="Arial" font-size="16" fill="#343434">Native cache test</text>
+</svg>

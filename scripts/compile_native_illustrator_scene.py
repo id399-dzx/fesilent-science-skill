@@ -17,6 +17,7 @@ import re
 import tempfile
 from pathlib import Path
 from typing import Any
+from semantic_playback import visible_actions
 
 
 SCHEMA = "illustrator-semantic-paths-1.0"
@@ -34,6 +35,12 @@ SHADE_ROLES = {"shadow", "highlight", "gradient_patch"}
 LINE_ROLES = {"outline", "structural_line", "internal_line", "connector", "arrow"}
 FEATURE_ROLES = {"feature", "particle", "annotation"}
 SAFE_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_.:-]*$")
+
+
+def reject_unknown(raw, allowed, label):
+    unknown = set(raw) - set(allowed)
+    if unknown:
+        raise ValueError(f"{label}: unknown fields {sorted(unknown)}")
 
 
 def atomic_write(path: Path, value: dict[str, Any]) -> None:
@@ -100,6 +107,7 @@ def normalize_fill(raw: Any, label: str) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(f"{label} must be a fill object, #RRGGBB, or none")
     fill_type = str(raw.get("type", "solid"))
+    reject_unknown(raw, {'type', 'color', 'opacity', 'stops', 'angle', 'start', 'end', 'aspect_ratio'}, label)
     if fill_type == "none":
         return {"type": "none"}
     if fill_type == "solid":
@@ -118,6 +126,7 @@ def normalize_fill(raw: Any, label: str) -> dict[str, Any]:
     for index, stop in enumerate(stops):
         if not isinstance(stop, dict):
             raise ValueError(f"{label}.stops[{index}] must be an object")
+        reject_unknown(stop, {'offset', 'color', 'opacity'}, label + '.stop')
         offset = float(stop.get("offset"))
         if not 0 <= offset <= 1 or offset < previous:
             raise ValueError(f"{label}.stops offsets must be ordered between 0 and 1")
@@ -134,6 +143,18 @@ def normalize_fill(raw: Any, label: str) -> dict[str, Any]:
     }
     if fill_type == "linear-gradient":
         result["angle"] = canonical_number(raw.get("angle", 0))
+        if "start" in raw or "end" in raw:
+            for key in ("start", "end"):
+                point = raw.get(key)
+                if not isinstance(point, list) or len(point) != 2:
+                    raise ValueError(f"{label}.{key} requires [x,y] canonical pixels")
+                result[key] = [canonical_number(v) for v in point]
+            dx = result["end"][0] - result["start"][0]
+            dy = result["end"][1] - result["start"][1]
+            if math.hypot(dx, dy) < 0.01:
+                raise ValueError(f"{label}: gradient axis is degenerate")
+            # Illustrator is y-up; the producer is canonical y-down.
+            result["angle"] = canonical_number(math.degrees(math.atan2(-dy, dx)))
     else:
         result["aspect_ratio"] = canonical_number(raw.get("aspect_ratio", 100))
     return result
@@ -147,6 +168,9 @@ def normalize_stroke(raw: Any, label: str) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(f"{label} must be a stroke object, #RRGGBB, or none")
     stroke_type = str(raw.get("type", "solid"))
+    reject_unknown(raw, {'type', 'color', 'width', 'opacity', 'cap', 'join'}, label)
+    if raw.get('cap', 'round') not in {'round', 'butt', 'square'} or raw.get('join', 'round') not in {'round', 'miter', 'bevel'}:
+        raise ValueError(f'{label}: unsupported cap/join')
     if stroke_type == "none":
         return {"type": "none"}
     if stroke_type != "solid":
@@ -174,6 +198,8 @@ def normalize_path(raw: Any, label: str, closed: bool) -> list[dict[str, Any]]:
         if not isinstance(command, dict):
             raise ValueError(f"{label}[{index}] must be an object")
         cmd = str(command.get("cmd", "")).upper()
+        reject_unknown(command, {'cmd'} | ({'x', 'y'} if cmd != 'Z' else set()) |
+                       ({'c1x', 'c1y', 'c2x', 'c2y'} if cmd == 'C' else set()), label)
         if cmd not in SUPPORTED_COMMANDS:
             raise ValueError(f"{label}[{index}].cmd must be M, L, C, or Z")
         if index == 0 and cmd != "M":
@@ -226,6 +252,17 @@ def path_bbox(paths: list[list[dict[str, Any]]]) -> list[float | int]:
 def normalize_object(raw: Any, index: int) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(f"objects[{index}] must be an object")
+    reject_unknown(raw, {'id', 'name', 'kind', 'semantic_id', 'parent_semantic_id', 'role',
+                       'closed', 'path', 'paths', 'dependency_ids', 'dependencies', 'fill',
+                       'stroke', 'line', 'opacity', 'blend_mode', 'paint_order',
+                       'physical_group_safety', 'provenance'}, f'objects[{index}]')
+    for key in ('closed', 'physical_group_safety'):
+        if key in raw and type(raw[key]) is not bool:
+            raise ValueError(f'{key} must be boolean')
+    if 'paint_order' in raw and (type(raw['paint_order']) is not int):
+        raise ValueError('paint_order must be an integer, not a coerced float/string')
+    if raw.get('blend_mode', 'normal') not in {'normal', 'multiply', 'screen', 'overlay', 'soft-light'}:
+        raise ValueError('unsupported blend_mode')
     object_id = require_id(raw.get("id"), f"objects[{index}].id")
     semantic_id = require_id(raw.get("semantic_id"), f"{object_id}.semantic_id")
     kind = str(raw.get("kind", "path"))
@@ -425,29 +462,8 @@ def compile_document(producer: dict[str, Any], producer_path: Path, text_manifes
         actions.append({"id": "draft-guides", "action": "create-transient", "object_ids": [item["id"] for item in transients]})
     actions.append({"id": "materialize-hidden", "action": "materialize-hidden", "object_ids": z_order})
     actions.append({"id": "establish-paint-order", "action": "establish-paint-order", "object_ids": z_order})
-    closed_ids = [item["id"] for item in ordered if item["closed"]]
-    if closed_ids:
-        actions.append({
-            "id": "reveal-object-contours",
-            "action": "reveal-contours",
-            "object_ids": closed_ids,
-            "draft_style": {"stroke": {"type": "solid", "color": "#B7AFC1", "width": 0.7, "opacity": 0.58}, "fill": {"type": "none"}},
-        })
-    line_ids = ids_for_roles(objects, LINE_ROLES)
-    if line_ids:
-        actions.append({"id": "reveal-structural-lines", "action": "apply-final-style", "object_ids": line_ids})
-    for action_id, roles in (
-        ("fill-base-regions", FILL_ROLES),
-        ("apply-shadows-and-highlights", SHADE_ROLES),
-        ("add-features-and-particles", FEATURE_ROLES),
-    ):
-        members = ids_for_roles(objects, roles)
-        if members:
-            actions.append({"id": action_id, "action": "apply-final-style", "object_ids": members})
-    remaining = [item["id"] for item in ordered if item["id"] not in set(sum((action.get("object_ids", []) for action in actions if action["action"] == "apply-final-style"), []))]
-    remaining = [object_id for object_id in remaining if object_id not in set(line_ids)]
-    if remaining:
-        actions.append({"id": "finalize-remaining-paths", "action": "apply-final-style", "object_ids": remaining})
+    # Materialization, z-order, grouping and audit remain renderer concerns.
+    actions.extend(visible_actions(ordered))
     if transients:
         actions.append({"id": "cleanup-draft-guides", "action": "remove-transient", "object_ids": [item["id"] for item in transients]})
     for group in groups:
@@ -459,6 +475,7 @@ def compile_document(producer: dict[str, Any], producer_path: Path, text_manifes
         "schema_version": PLAN_SCHEMA,
         "plan_id": f"{scene['scene_id']}-native-illustrator",
         "backend": "adobe-illustrator-pathitem",
+        "presentation": "semantic-object-stages",
         "scene_hash": scene["scene_hash"],
         "transient_objects": transients,
         "actions": actions,

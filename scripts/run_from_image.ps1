@@ -10,6 +10,8 @@ param(
     [string]$CandidateCleaned = '',
     [string]$SemanticManifest = '',
     [string]$NativeSceneManifest = '',
+    [string]$NativeEditCases = '',
+    [string]$MaterialPlan = '',
     [ValidateSet('auto', 'flat-science', 'reference-fidelity', 'native-illustrator')]
     [string]$Mode = 'auto',
     [ValidateSet('center', 'top-center', 'left-center', 'bottom-center', 'bottom-right', 'top-right', 'bottom-left', 'top-left')]
@@ -89,6 +91,7 @@ $liveTextValidator = Join-Path $PSScriptRoot 'validate_live_text_layer.py'
 $referenceRunner = Join-Path $PSScriptRoot 'run_reference_fidelity.ps1'
 $nativeCompiler = Join-Path $PSScriptRoot 'compile_native_illustrator_scene.py'
 $nativeRunner = Join-Path $PSScriptRoot 'run_native_illustrator.ps1'
+$materialSampler = Join-Path $PSScriptRoot 'sample_reference_material.py'
 foreach ($required in @($allocator, $prepareReference, $routeMode, $channelPlanner, $jobContract, $hybridRunner, $differenceLocalizer, $qaCompare, $fontValidator, $illustratorFontValidator, $flatRunner, $vectorizer, $textMerger, $liveTextValidator, $referenceRunner, $nativeCompiler, $nativeRunner)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing required runtime file: $required" }
 }
@@ -96,7 +99,13 @@ foreach ($required in @($allocator, $prepareReference, $routeMode, $channelPlann
 try {
     $inputPath = (Resolve-Path -LiteralPath $InputImage).Path
     $nativeScenePath = ''
+    $materialPlanPath = ''
     if (-not [string]::IsNullOrWhiteSpace($NativeSceneManifest)) { $nativeScenePath = (Resolve-Path -LiteralPath $NativeSceneManifest).Path }
+    if (-not [string]::IsNullOrWhiteSpace($MaterialPlan)) {
+        $materialPlanPath = (Resolve-Path -LiteralPath $MaterialPlan).Path
+        if ([string]::IsNullOrWhiteSpace($nativeScenePath)) { throw '-MaterialPlan requires -NativeSceneManifest.' }
+        if (-not (Test-Path -LiteralPath $materialSampler)) { throw 'Missing material sampler.' }
+    }
     if ($Mode -eq 'native-illustrator' -and [string]::IsNullOrWhiteSpace($nativeScenePath)) { throw 'native-illustrator mode requires -NativeSceneManifest.' }
     $outputRootPath = [IO.Path]::GetFullPath($OutputRoot)
     New-Item -ItemType Directory -Force -Path $outputRootPath | Out-Null
@@ -117,6 +126,9 @@ try {
     $jobLedgerPath = Join-Path $jobRoot "$baseName-artifact-ledger.json"
     $resultPath = Join-Path $jobRoot "$baseName-result.json"
     $contractRequestedMode = if ($EnableHybrid) { "$Mode+hybrid" } elseif (-not [string]::IsNullOrWhiteSpace($nativeScenePath)) { "$Mode+native-illustrator" } else { $Mode }
+    if ($materialPlanPath) {
+        $contractRequestedMode += '+material-' + (Get-FileHash -LiteralPath $materialPlanPath -Algorithm SHA256).Hash + '-producer-' + (Get-FileHash -LiteralPath $nativeScenePath -Algorithm SHA256).Hash
+    }
     Invoke-JobContract @('init', '--state', $jobStatePath, '--ledger', $jobLedgerPath, '--job-id', $baseName, '--source', $inputPath, '--requested-mode', $contractRequestedMode) | Out-Null
     $jobContractInitialized = $true
     if (-not [string]::IsNullOrWhiteSpace($ResumeJob)) {
@@ -166,6 +178,15 @@ Add-Artifact 'text-knockout-report' $textKnockoutReport 'prepare_reference.py'
 Add-Artifact 'text-manifest' $canonicalTextManifest 'prepare_reference.py'
 Add-Artifact 'cleanup-report' $cleanupReport 'prepare_reference.py'
 if (-not [string]::IsNullOrWhiteSpace($nativeScenePath)) { Add-Artifact 'native-illustrator-producer' $nativeScenePath 'user-or-vision-producer' }
+if ($materialPlanPath) {
+    $materialRoot = Join-Path $jobRoot 'materials'
+    Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $materialSampler, '--canonical', $canonicalPng, '--canvas', $canonicalCanvas, '--text-mask', $textMask, '--producer-manifest', $nativeScenePath, '--plan', $materialPlanPath, '--output-dir', $materialRoot) | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Reference material fitting failed; no Illustrator objects were changed.' }
+    Add-Artifact 'material-plan' $materialPlanPath 'reviewed-reference-material-plan'
+    $nativeScenePath = Join-Path $materialRoot 'producer-materials.json'
+    Add-Artifact 'material-producer' $nativeScenePath 'sample_reference_material.py'
+    Add-Artifact 'material-fit-report' (Join-Path $materialRoot 'material-fit-report.json') 'sample_reference_material.py'
+}
 Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $routeMode, '--image', $canonicalPng, '--mode', $Mode, '--report', $modeReport) | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Mode routing failed.' }
 $channelArguments = @('-X', 'utf8', $channelPlanner, '--image', $canonicalPng, '--mode-report', $modeReport, '--text-manifest', $canonicalTextManifest, '--output', $channelPlan)
@@ -212,6 +233,10 @@ if ($selectedMode -eq 'native-illustrator') {
     $compileReport = Join-Path $nativeRoot 'illustrator-compile-report.json'
     $sceneDocument = Get-Content -Raw -LiteralPath $compiledScene -Encoding UTF8 | ConvertFrom-Json
     $canvasDocument = Get-Content -Raw -LiteralPath $canonicalCanvas -Encoding UTF8 | ConvertFrom-Json
+    $declaredSourceHash = [string]$sceneDocument.source.sha256
+    if (-not [string]::IsNullOrWhiteSpace($declaredSourceHash) -and $declaredSourceHash -notin @([string]$canvasDocument.source_sha256, [string]$canvasDocument.canonical_png_sha256)) {
+        throw 'Native semantic producer belongs to a different source image.'
+    }
     if ([double]$sceneDocument.coordinate_system.width -ne [double]$canvasDocument.width -or [double]$sceneDocument.coordinate_system.height -ne [double]$canvasDocument.height) {
         throw 'Native Illustrator semantic paths must use the exact canonical canvas dimensions.'
     }
@@ -221,9 +246,10 @@ if ($selectedMode -eq 'native-illustrator') {
     $nativeArguments = @{
         Scene = $compiledScene; PlaybackPlan = $compiledPlan; TextManifest = $canonicalTextManifest
         WorkDir = $nativePlaybackRoot; OutputAi = $outputAi; QaPng = $qaPng; JobId = $baseName
-        Placement = $Placement; MaxWidthFraction = $MaxWidthFraction; MaxHeightFraction = $MaxHeightFraction; DelayMs = $DelayMs
+        Placement = $Placement; MaxWidthFraction = $MaxWidthFraction; MaxHeightFraction = $MaxHeightFraction; DelayMs = $(if($PSBoundParameters.ContainsKey('DelayMs')){$DelayMs}else{250})
     }
     if ($PreserveOneToOne) { $nativeArguments.PreserveOneToOne = $true }
+    if (-not [string]::IsNullOrWhiteSpace($NativeEditCases)) { $nativeArguments.EditCases = (Resolve-Path -LiteralPath $NativeEditCases).Path }
     $nativeResult = & $nativeRunner @nativeArguments | ConvertFrom-Json
     Advance-Job 'RENDERED' $selectedMode
     Add-Artifact 'native-illustrator-scene' $compiledScene 'compile_native_illustrator_scene.py'
@@ -231,6 +257,10 @@ if ($selectedMode -eq 'native-illustrator') {
     Add-Artifact 'native-illustrator-compile-report' $compileReport 'compile_native_illustrator_scene.py'
     Add-Artifact 'native-illustrator-playback-state' ([string]$nativeResult.playback_state) 'run_native_illustrator.ps1'
     Add-Artifact 'native-illustrator-audit' ([string]$nativeResult.audit_report) 'native_illustrator_runtime.jsx'
+    if ([string]$nativeResult.edit_qa_status -eq 'PASS') {
+        Add-Artifact 'native-edit-cases' (Resolve-Path -LiteralPath $NativeEditCases).Path 'reviewed-semantic-edit-cases'
+        Add-Artifact 'native-edit-qa' (Join-Path $nativePlaybackRoot 'edit-qa/native-edit-qa.json') 'test-native-illustrator-edits.ps1'
+    }
     Add-Artifact 'final-ai' ([string]$nativeResult.ai) 'run_native_illustrator.ps1'
     Add-Artifact 'canonical-qa-render' ([string]$nativeResult.qa_png) 'native_illustrator_runtime.jsx'
     $qaReport = Join-Path $jobRoot "$baseName-qa-report.json"

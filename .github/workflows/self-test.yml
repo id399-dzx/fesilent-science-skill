@@ -17,6 +17,16 @@ jobs:
       - run: python -m pip install -r scripts/requirements.txt
       - run: python -X utf8 scripts/self_test.py
       - run: python -X utf8 scripts/test_native_illustrator_compiler.py
+      - run: python -X utf8 scripts/test_semantic_landmarks.py
+      - run: python -X utf8 scripts/test_image_object.py
+      - run: python -X utf8 scripts/test_semantic_playback.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/test_cache_style_stages.js
+      - run: python -X utf8 scripts/test_reference_material.py
+      - run: python -X utf8 scripts/test_material_candidate.py
+      - run: python -X utf8 scripts/test_native_mesh.py
       - name: Run local doctor without Illustrator
         shell: pwsh
         run: .\scripts\doctor-local.ps1 -SkipIllustrator -Json

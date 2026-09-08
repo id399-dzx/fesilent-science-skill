@@ -94,7 +94,11 @@ def main() -> int:
         assert mouse_group["physical_group_allowed"] is False  # eye interrupts the logical mouse members.
         action_names = [item["action"] for item in plan["actions"]]
         assert action_names[:3] == ["create-transient", "materialize-hidden", "establish-paint-order"]
-        assert action_names.index("reveal-contours") < action_names.index("apply-final-style")
+        for obj in scene['objects']:
+            style_index = next(i for i,a in enumerate(plan['actions']) if a['action']=='apply-final-style' and obj['id'] in a['object_ids'])
+            if obj['closed']:
+                contour_index = next(i for i,a in enumerate(plan['actions']) if a['action']=='reveal-contours' and obj['id'] in a['object_ids'])
+                assert contour_index < style_index
         assert action_names[-2:] == ["restore-live-text", "audit"]
         assert plan["transient_objects"][0]["cleanup_after"] == "final-style"
         assert report["powerpoint_runtime"] is False and report["object_count"] == 4

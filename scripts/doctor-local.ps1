@@ -46,6 +46,12 @@ $requiredFiles = @(
     'semantic-editor.ps1', 'semantic_editor.jsx',
     'run_from_image.ps1', 'resolve-illustrator.ps1', 'requirements.txt',
     'compile_native_illustrator_scene.py', 'run_native_illustrator.ps1', 'native_illustrator_runtime.jsx', 'test_native_illustrator_compiler.py',
+    'semantic_playback.py', 'validate_native_playback.py', 'prepare_vector_cache.py', 'vector_cache_runtime.jsx', 'run_vector_cache.ps1', 'test_semantic_playback.py',
+    'cache_style_stages.jsx', 'test_cache_style_stages.js',
+    'produce_semantic_landmarks.py', 'test_semantic_landmarks.py', 'assert_render_equal.py',
+    'produce_image_object.py', 'run_image_object.ps1', 'verify_image_object_reopen.ps1', 'assess_image_object.py', 'test_image_object.py',
+    'test-native-illustrator-edits.ps1', 'validate_native_edit_cases.py',
+    'sample_reference_material.py', 'test_reference_material.py', 'material_canary.py',
     '..\runtime-lock.json', '..\profiles\routing.json'
 )
 foreach ($file in $requiredFiles) {
@@ -131,7 +137,7 @@ if (-not $SkipIllustrator) {
     } elseif ($null -ne $process) {
         Add-Check 'illustrator-open' 'FAIL' 'The running Illustrator version is not supported by this runtime.' $true
     }
-    elseif ($RequireIllustratorOpen -or $RunProductionCanary) { Add-Check 'illustrator-open' 'FAIL' 'Open Illustrator and the target document yourself.' $true }
+    elseif ($RequireIllustratorOpen -or $RunProductionCanary) { Add-Check 'illustrator-open' 'FAIL' 'Illustrator is not ready. Prepare the application and safe target under SKILL.md startup rules, then rerun this read-only check.' $true }
     else { Add-Check 'illustrator-open' 'WARN' 'Open Illustrator and the target document before drawing.' $false }
 }
 

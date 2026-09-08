@@ -1,0 +1,12 @@
+{
+  "schema_version": "vector-cache-playback-1.0",
+  "source_sha256": "1aefb19b2bd8eb405e21466580c01cf99c32704ad2e3b67a741a7e8b8c704891",
+  "canvas": {"width": 320, "height": 240},
+  "fonts": ["ArialMT"],
+  "units": [
+    {"id": "cell_body", "semantic_id": "cell", "paint_order": 0, "role": "body"},
+    {"id": "cell_highlight", "semantic_id": "cell", "paint_order": 1, "role": "material"},
+    {"id": "particle", "semantic_id": "particle", "paint_order": 2, "role": "detail"},
+    {"id": "label", "semantic_id": "label", "paint_order": 3, "role": "text"}
+  ]
+}

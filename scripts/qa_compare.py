@@ -222,6 +222,9 @@ def main() -> int:
             checks["delta_e2000_p95"] = metrics.get("delta_e2000_p95", float("inf")) <= float(thresholds["delta_e2000_p95_max"])
     report["checks"] = checks
     report["status"] = "PASS" if all(checks.values()) else "FAIL"
+    # A dimensions-only pass is not a calibrated visual-fidelity pass.
+    report["status_scope"] = "configured-checks" if args.thresholds else "hard-invariants-only"
+    report["reference_fidelity_status"] = report["status"] if args.thresholds else "NOT_CALIBRATED"
     args.report.resolve().parent.mkdir(parents=True, exist_ok=True)
     args.report.resolve().write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False))

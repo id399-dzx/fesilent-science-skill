@@ -4,7 +4,7 @@
 
 - Preferred runtime: Illustrator 2026 / 30.x / `Illustrator.Application.30`.
 - Validated flat fallback: Illustrator 2023 / 27.x / `Illustrator.Application.27`.
-- Use the user's already-open target document and one COM connection for the whole job.
+- Prepare the visible application and target according to SKILL.md's Runtime and privacy rules; use one COM connection for the whole job.
 - Preserve source/native collection order. Illustrator `pageItems[0]` is topmost; never reorder by area or semantic label.
 - First create the named live attribution `小红书：费思量` at the active artboard's bottom-right and keep it above this job. Resume reuses it.
 - Use stable root, batch, and atom names. On failure, remove only the incomplete job group; never touch prior user artwork.

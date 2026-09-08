@@ -30,6 +30,35 @@ Draft guides never enter the final scene. Playback actions never define semantic
 
 ## Producer schema
 
+### Reviewed landmark producer
+
+`scripts/produce_semantic_landmarks.py --landmarks landmarks.json --output-dir authored`
+converts `semantic-landmarks-1.0` into the existing final-path producer contract.
+It interpolates reviewed semantic points with chord-limited cubic handles; `corners`
+keeps intentional sharp turns. Small features are never discarded by area.
+
+The input requires `scene_id`, canonical `coordinate_system`, source identity,
+`intent` (`refined-redraw` or `faithful-reconstruction`), `review_status: reviewed`,
+and `parts[]`. Each part uses the final object's `id`, `semantic_id`, `role`,
+`paint_order`, `closed`, native styles and provenance, with `landmarks: [[x,y],...]`
+instead of `path`. Optional `tension` is 0–1 (default .65), and `corners` contains
+zero-based landmark indices. Optional `inside` references a closed owning part.
+
+The producer rejects off-canvas control hulls, duplicate IDs/order, missing review,
+and exceeded `budget.max_paths` / `budget.max_anchors` (defaults 200 / 3000).
+`inside` checks sampled curve clearance including half stroke width; it is an
+approximate diagnostic, NOT analytic clipping or a proof against all intersections.
+Inspect the Illustrator render for self-crossings and protruding wall/shadow edges.
+Silhouette inference, material decomposition and visibility relationships still
+require target-specific visual review; this is not an automatic segmentation model.
+
+Use the generated `producer-paths.json` with `run_from_image.ps1 -Mode native-illustrator
+-NativeSceneManifest ...`. That entrypoint preserves the canonical input/QA chain.
+`examples/build_mitochondrion_pilot.py` is a source-hash-bound small regression pilot,
+not an organelle template to insert into unrelated figures. Source artwork is not
+bundled or uploaded. A subject-only pilot retains the parent canonical canvas and
+declares its evaluation region; it must not claim to reconstruct the whole figure.
+
 The producer uses `illustrator-semantic-paths-1.0` and canonical top-left pixel coordinates:
 
 ```json
@@ -79,6 +108,7 @@ Supported fills:
 - `none`
 - `solid`
 - `linear-gradient` with ordered stops and angle
+- A linear gradient may also supply explicit `start: [x,y]` and `end: [x,y]` in canonical pixels. Both are required together; the compiler derives the y-up Illustrator angle. Runtime freezes their placement with the same source-to-target transform. The angle-only legacy behavior remains unchanged.
 - `radial-gradient` with ordered stops
 
 Supported strokes are solid or none, with width, cap, join, and opacity. Object-level opacity and `normal`, `multiply`, `screen`, `overlay`, or `soft-light` blend modes are supported. If fill and stroke need different opacity, split them into separate paths; Illustrator's basic `PathItem` appearance cannot represent that contract safely as one object.
@@ -120,11 +150,8 @@ The plan performs:
 optional transient draft guides
 → hidden final-path materialization
 → final paint-order establishment
-→ visible object contours
-→ structural lines
-→ base and secondary fills
-→ shadows, highlights and gradients
-→ features, particles and annotations
+→ semantic subject stages (dependency-aware structural lines, contours,
+  same-path fills, material patches, then details)
 → draft cleanup
 → safe contiguous semantic grouping
 → live-text restoration
@@ -132,6 +159,33 @@ optional transient draft guides
 ```
 
 The renderer maps canonical coordinates to Illustrator anchors and cubic control handles, freezes the target artboard transform on the first action, resumes by stable action ID, writes only under its named job group, and uses one Illustrator COM connection. It creates `小红书：费思量` before visible content.
+
+For the semantic scheduler, strict preflight, playback-plan/text hash binding and
+existing SVG/AI cache adapter, read [semantic-progressive-playback.md](semantic-progressive-playback.md).
+Native stages default to 250 ms between actions; explicit `-DelayMs 0` removes the
+presentation pause without changing final geometry. Dependency order takes priority
+over grouping the visible stages by subject. Legacy plans must be recompiled.
+
+Runtime updates require a fresh job: resume binds to the JSX hash as well as the
+scene and target transform. A grouping failure cannot be blessed by retrying the
+already-mutated group. Before/after group renders must have identical decoded RGBA.
+QA copies the actual generated group into a disposable canonical document (not a
+fresh rendering from the scene recipe), excluding only added attribution. SaveAs
+happens after export because it changes the bound target document name.
+
+For editing tests, run `test-native-illustrator-edits.ps1` with `-Scene`,
+`-PlaybackPlan`, `-TextManifest`, `-PlaybackState`, `-TargetDocumentName`, `-JobId`,
+`-EditCases` and `-OutputDir`. Cases have stable `id`, `object_id`, and `kind`:
+`hide`, `move` with canonical `dx/dy`, or `recolor` with `color`. Changes occur on
+temporary copies of actual native artwork. Each case must visibly change pixels
+only within the selected path's stroked bbox (plus the moved bbox for moves), and
+the final untouched target export must exactly equal the baseline. These probes
+test declared subparts, not all possible edits, and are distinct from fidelity QA.
+
+Pass `-NativeEditCases EDIT_CASES_JSON` to `run_from_image.ps1`, or `-EditCases`
+to `run_native_illustrator.ps1`, to execute these probes before job completion.
+Without explicit reviewed cases the renderer reports `edit_qa_status: NOT_RUN`;
+do not present that as an edit-behavior pass.
 
 ## Acceptance
 
@@ -147,3 +201,5 @@ Compilation validates structure, not reference similarity. Completion still requ
 - physical grouping only after a render-invariance gate.
 
 If the path producer cannot represent a region without excessive nodes, loss of texture, or invented detail, route that region or the whole figure to `reference-fidelity`; do not mislabel an Image Trace result as manually authored semantic paths.
+
+For source-sampled appearance instead of guessed colors, read [material-fidelity.md](material-fidelity.md). Its local 1D gradient fitting is deliberately narrower than arbitrary mesh/opacity-mask material reconstruction. Report unresolved detail separately.

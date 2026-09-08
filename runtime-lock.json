@@ -1,5 +1,5 @@
 {
-  "release": "3.0.0-local",
+  "release": "3.5.1-local-preview",
   "platform": {
     "os": "Windows 10 or 11 x64",
     "powershell": ">=5.1",
@@ -32,6 +32,10 @@
     "nativeIllustratorSceneSchema": "native-illustrator-scene-1.0",
     "nativeIllustratorPlaybackSchema": "native-illustrator-playback-1.0",
     "nativeIllustratorStateSchema": "native-illustrator-state-1.0",
+    "referenceMaterialPlanSchema": "reference-material-plan-1.0",
+    "nativeMeshPlanSchemas": ["native-mesh-plan-1.0", "native-mesh-plan-2.0"],
+    "transactionalMeshReplacementLimit": 1,
+    "materialEngine": "local-region-projected-gradient; optional licensed plugins are not required",
     "semanticSceneSchema": "1.0",
     "playbackPlanSchema": "1.0",
     "canonicalCanvasSchema": "1.0",

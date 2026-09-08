@@ -137,7 +137,18 @@
     for (var index = 0; index < container.pageItems.length; index += 1) {
       try { if (container.pageItems[index].name === name) return container.pageItems[index]; } catch (ignored) {}
     }
+    for (var gi = 0; gi < container.groupItems.length; gi += 1) {
+      var nested = findNamedPageItem(container.groupItems[gi], name);
+      if (nested !== null) return nested;
+    }
     return null;
+  }
+  function collectPageItems(container, output) {
+    for (var ci = 0; ci < container.pageItems.length; ci += 1) {
+      var child = container.pageItems[ci]; output.push(child);
+      if (child.typename === 'GroupItem') collectPageItems(child, output);
+    }
+    return output;
   }
   function ensureRoot(document) {
     var layer = document.activeLayer;
@@ -169,9 +180,21 @@
     return StrokeJoin.ROUNDENDJOIN;
   }
   function configureGradient(document, item, fill, objectId) {
-    var gradientName = "FESILENT_GRADIENT_" + safeName(config.jobId) + "_" + safeName(objectId);
+    // Long swatch names fail on validated Illustrator 30.x ("name not found").
+    // Keep full identity in object notes; use a bounded job/object index here.
+    var gradientName = "FES_G_" + String(scene.scene_hash).substring(0, 8) + "_";
+    var sourceIndex = -1;
+    for (var si = 0; si < scene.objects.length; si += 1) {
+      if (objectId.substring(0, objectId.lastIndexOf('_')) === scene.objects[si].id) { sourceIndex = si; break; }
+    }
+    if (sourceIndex < 0) fail('Gradient object identity missing');
+    gradientName += sourceIndex + '_' + objectId.substring(objectId.lastIndexOf('_') + 1);
     var gradient = null;
-    try { gradient = document.gradients.getByName(gradientName); } catch (ignoredMissing) {}
+    // Some Illustrator builds return a lazy invalid proxy for getByName rather
+    // than throwing immediately; indexed enumeration avoids that stale handle.
+    for (var gi = 0; gi < document.gradients.length; gi += 1) {
+      if (document.gradients[gi].name === gradientName) { gradient = document.gradients[gi]; break; }
+    }
     if (gradient === null) { gradient = document.gradients.add(); gradient.name = gradientName; }
     gradient.type = fill.type === "radial-gradient" ? GradientType.RADIAL : GradientType.LINEAR;
     while (gradient.gradientStops.length < fill.stops.length) gradient.gradientStops.add();
@@ -183,9 +206,24 @@
       try { stop.opacity = Number(source.opacity) * 100; } catch (ignoredOpacity) {}
     }
     var gradientColor = new GradientColor(); gradientColor.gradient = gradient;
-    if (fill.type === "linear-gradient") gradientColor.angle = Number(fill.angle || 0);
-    else try { gradientColor.length = 100; } catch (ignoredLength) {}
+    var gb = item.geometricBounds, gw = gb[2]-gb[0], gh = gb[1]-gb[3];
+    var radians = Number(fill.angle || 0) * Math.PI / 180;
+    var span = Math.abs(gw * Math.cos(radians)) + Math.abs(gh * Math.sin(radians));
+    gradientColor.origin = fill.type === 'radial-gradient' ? [(gb[0]+gb[2])/2,(gb[1]+gb[3])/2] : [(gb[0]+gb[2]-span)/2,(gb[1]+gb[3])/2];
+    gradientColor.length = Math.max(.01, fill.type === 'radial-gradient' ? Math.max(gw,gh)/2 : span);
     item.fillColor = gradientColor;
+    // GradientColor.angle is ignored by some Illustrator releases. Transform
+    // only the fill gradient, never anchors or structural lines.
+    if (fill.type === 'linear-gradient' && Number(fill.angle || 0)) item.rotate(Number(fill.angle), false, false, true, false, Transformation.CENTER);
+    if (fill.type === 'linear-gradient' && fill.start && fill.end) {
+      // Keep the rotated fill matrix; bind its origin/length to the reviewed
+      // source sampling axis rather than the object's changing bounding box.
+      gradientColor = item.fillColor;
+      gradientColor.origin = mapPoint(fill.start[0], fill.start[1], config.transform);
+      var axisDx = Number(fill.end[0])-Number(fill.start[0]), axisDy = Number(fill.end[1])-Number(fill.start[1]);
+      gradientColor.length = Math.sqrt(axisDx*axisDx+axisDy*axisDy)*Number(config.transform.scale);
+      item.fillColor = gradientColor;
+    }
   }
   function appearanceTargets(item) {
     var targets = [], index;
@@ -241,6 +279,14 @@
       }
       points.push(point);
     }
+    // SVG explicitly returns to M before Z. Illustrator merges coincident end
+    // anchors in setEntirePath; merge ourselves and retain the incoming handle.
+    if (commands.length && commands[commands.length - 1].cmd === "Z" && points.length > 1) {
+      var last = points[points.length - 1], first = points[0];
+      if (last.anchor[0] === first.anchor[0] && last.anchor[1] === first.anchor[1]) {
+        first.left = last.left; points.pop();
+      }
+    }
     return points;
   }
   function populatePath(pathItem, commands, closed) {
@@ -259,8 +305,8 @@
     var payload = {job_id: config.jobId, object_id: source.id, semantic_id: source.semantic_id, role: source.role || "draft", paint_order: source.paint_order};
     try { item.note = jsonStringify(payload); } catch (ignoredNote) {}
   }
-  function createPathObject(document, parent, source, hidden, transient) {
-    var name = transient ? transientName(source.id) : objectName(source.id);
+  function createPathObject(document, parent, source, hidden, isTransient) {
+    var name = isTransient ? transientName(source.id) : objectName(source.id);
     var existing = findNamedPageItem(parent, name);
     if (existing !== null) return existing;
     var item, pathIndex;
@@ -330,9 +376,11 @@
         semanticGroup = root.groupItems.add(); semanticGroup.name = groupName;
         for (index = 0; index < action.object_ids.length; index += 1) {
           item = findNamedPageItem(root, objectName(action.object_ids[index])); if (item === null) fail("Missing semantic member: " + action.object_ids[index]);
-          item.move(semanticGroup, ElementPlacement.PLACEATEND);
+          // Members arrive back-to-front. PLACEATEND reverses their painting.
+          item.move(semanticGroup, ElementPlacement.PLACEATBEGINNING);
         }
         try { semanticGroup.note = jsonStringify({job_id: config.jobId, semantic_id: action.semantic_id, physical_group_safety: true}); } catch (ignoredGroupNote) {}
+        establishCombinedPaintOrder(root, scene, {text_elements: []});
       }
     } else if (action.action === "restore-live-text") {
       var textManifest = readJson(config.textManifestPath);
@@ -405,14 +453,36 @@
       if (item !== null) entries.push({item: item, order: order, tie: "t" + elements[index].id});
     }
     entries.sort(function (left, right) { if (left.order !== right.order) return left.order - right.order; return left.tie < right.tie ? -1 : (left.tie > right.tie ? 1 : 0); });
-    for (index = 0; index < entries.length; index += 1) entries[index].item.zOrder(ZOrderMethod.BRINGTOFRONT);
+    for (index = 0; index < entries.length; index += 1) {
+      entries[index].item.zOrder(ZOrderMethod.BRINGTOFRONT);
+      // Order the physical group as well as its children. Groups were created
+      // at the front and must not escape their contiguous source paint interval.
+      var parent = entries[index].item.parent;
+      if (parent !== root && parent.typename === "GroupItem") parent.zOrder(ZOrderMethod.BRINGTOFRONT);
+    }
     var attribution = findNamedGroup(root, "FESILENT_ATTRIBUTION_" + safeName(config.jobId)); if (attribution !== null) attribution.zOrder(ZOrderMethod.BRINGTOFRONT);
   }
   function audit(document, root, scene, manifest) {
-    var missing = [], hidden = [], index, item, transientCount = 0, attributionCount = 0;
+    var missing = [], hidden = [], geometryErrors = [], index, item, transientCount = 0, attributionCount = 0;
     for (index = 0; index < scene.objects.length; index += 1) {
       item = findNamedPageItem(root, objectName(scene.objects[index].id));
-      if (item === null) missing.push(scene.objects[index].id); else if (item.hidden) hidden.push(scene.objects[index].id);
+      if (item === null) missing.push(scene.objects[index].id); else {
+        if (item.hidden) hidden.push(scene.objects[index].id);
+        var source = scene.objects[index], targets = appearanceTargets(item);
+        if (targets.length !== source.paths.length) geometryErrors.push(source.id + ':subpaths');
+        else for (var pi = 0; pi < targets.length; pi += 1) {
+          var expected = commandPoints(source.paths[pi]), actual = targets[pi];
+          if (actual.pathPoints.length !== expected.length || actual.closed !== source.closed) geometryErrors.push(source.id + ':anchors/closure');
+          else for (var ai = 0; ai < expected.length; ai += 1) {
+            var fields = ['anchor', 'leftDirection', 'rightDirection'], keys = ['anchor', 'left', 'right'];
+            for (var fi = 0; fi < fields.length; fi += 1) {
+              var wanted = mapPoint(expected[ai][keys[fi]][0], expected[ai][keys[fi]][1], config.transform);
+              var got = actual.pathPoints[ai][fields[fi]];
+              if (Math.abs(got[0]-wanted[0]) > .002 || Math.abs(got[1]-wanted[1]) > .002) geometryErrors.push(source.id + ':handles');
+            }
+          }
+        }
+      }
     }
     var missingText = [];
     for (index = 0; index < (manifest.text_elements || []).length; index += 1) if (findNamedPageItem(root, textName(manifest.text_elements[index].id)) === null) missingText.push(manifest.text_elements[index].id);
@@ -420,13 +490,17 @@
     try { rasterCount += root.rasterItems.length; } catch (ignoredRaster) {}
     try { rasterCount += root.placedItems.length; } catch (ignoredPlaced) {}
     try { rasterCount += root.pluginItems.length; } catch (ignoredPlugin) {}
-    for (index = 0; index < root.pageItems.length; index += 1) {
+    var allItems = collectPageItems(root, []);
+    for (index = 0; index < allItems.length; index += 1) {
       try {
-        if (String(root.pageItems[index].name).indexOf("FESILENT_DRAFT__") === 0) transientCount += 1;
-        if (String(root.pageItems[index].name) === "FESILENT_ATTRIBUTION_TEXT_" + safeName(config.jobId)) attributionCount += 1;
+        if (String(allItems[index].name).indexOf("FESILENT_DRAFT__") === 0) transientCount += 1;
+        if (String(allItems[index].name) === "FESILENT_ATTRIBUTION_TEXT_" + safeName(config.jobId)) attributionCount += 1;
+        if (allItems[index].typename === 'RasterItem' || allItems[index].typename === 'PlacedItem' || allItems[index].typename === 'PluginItem') rasterCount += 1;
       } catch (ignoredAuditItem) {}
     }
     var report = {schema_version: "1.0", status: missing.length || hidden.length || missingText.length || rasterCount || transientCount || attributionCount !== 1 ? "FAIL" : "PASS", scene_id: scene.scene_id, expected_paths: scene.objects.length, missing_paths: missing, hidden_paths: hidden, expected_text_frames: (manifest.text_elements || []).length, missing_text_frames: missingText, unexpected_raster_nodes: rasterCount, remaining_transient_objects: transientCount, attribution_count: attributionCount, powerpoint_runtime: false};
+    report.geometry_errors = geometryErrors;
+    if (geometryErrors.length) report.status = 'FAIL';
     if (config.auditReportPath) writeText(config.auditReportPath, jsonStringify(report));
     if (report.status !== "PASS") fail("Native Illustrator audit failed");
     return report;
@@ -446,6 +520,7 @@
     if (config.operation === "action") {
       document = findDocument(config.targetDocumentName); document.activate(); root = ensureRoot(document); ensureAttribution(document, root);
       result = applyAction(document, root, scene, plan, findAction(plan, config.actionId));
+      app.redraw();
       return "OK|" + jsonStringify(result);
     }
     if (config.operation === "save") {
@@ -456,8 +531,32 @@
       var original = app.documents.length ? app.activeDocument : null, qa = null;
       try {
         qa = app.documents.add(DocumentColorSpace.RGB, Number(scene.coordinate_system.width), Number(scene.coordinate_system.height));
-        var qaRoot = qa.layers[0].groupItems.add(); qaRoot.name = "FESILENT_QA_" + safeName(config.jobId);
-        config.canvas = scene.coordinate_system; renderCompleteScene(qa, qaRoot, scene, readJson(config.textManifestPath));
+        // Audit actual target artwork, not a fresh rendering of its recipe.
+        var targetDoc = findDocument(config.targetDocumentName);
+        var targetRoot = findNamedGroup(targetDoc, config.rootName);
+        if (!targetRoot) fail("Actual target job group missing for QA");
+        var bounds = targetRoot.geometricBounds;
+        var qaRoot = targetRoot.duplicate(qa.layers[0], ElementPlacement.PLACEATBEGINNING);
+        var inverse = 1 / Number(config.transform.scale);
+        qaRoot.resize(inverse * 100, inverse * 100, true, true, true, true, inverse * 100, Transformation.TOPLEFT);
+        var desiredLeft = (bounds[0] - Number(config.transform.origin_left)) * inverse;
+        var desiredTop = Number(scene.coordinate_system.height) - (Number(config.transform.origin_top) - bounds[1]) * inverse;
+        var copiedBounds = qaRoot.geometricBounds;
+        qaRoot.translate(desiredLeft - copiedBounds[0], desiredTop - copiedBounds[1]);
+        var qaCredit = findNamedGroup(qaRoot, "FESILENT_ATTRIBUTION_" + safeName(config.jobId));
+        if (qaCredit) qaCredit.remove(); // Source fidelity is measured without added attribution.
+        // Optional edit experiments affect only this disposable copy of actual
+        // native objects. Never edit the user's target to perform a destructive QA.
+        if (config.qaEdit) {
+          var edited = config.qaEdit.semantic_id ? findNamedGroup(qaRoot, 'FESILENT_SEMANTIC__' + safeName(config.qaEdit.semantic_id)) : findNamedPageItem(qaRoot, objectName(config.qaEdit.object_id));
+          if (!edited) fail('QA edit object missing');
+          if (config.qaEdit.kind === 'hide') edited.hidden = true;
+          else if (config.qaEdit.kind === 'move') edited.translate(Number(config.qaEdit.dx), -Number(config.qaEdit.dy));
+          else if (config.qaEdit.kind === 'recolor') {
+            if (!edited.filled) fail('QA recolor requires a filled object');
+            edited.fillColor = rgb(config.qaEdit.color);
+          } else fail('Unsupported QA edit');
+        }
         var png = new ExportOptionsPNG24(); png.antiAliasing = true; png.transparency = true; png.artBoardClipping = true; png.horizontalScale = 100; png.verticalScale = 100;
         qa.exportFile(new File(config.qaPngPath), ExportType.PNG24, png); qa.close(SaveOptions.DONOTSAVECHANGES); qa = null; if (original) original.activate();
         return "OK|qa=" + config.qaPngPath;
@@ -469,6 +568,6 @@
     }
     fail("Unsupported native Illustrator operation: " + config.operation);
   } catch (error) {
-    return "ERROR|" + String(error);
+    return "ERROR|" + String(error) + "|line=" + error.line;
   }
 })();

@@ -37,7 +37,7 @@ Validate every `TextFrame` and `runs[]` entry before playback: content, coordina
 
 ## 5. Play through one Illustrator connection
 
-Use the already-open target document. Create live attribution `小红书：费思量` at bottom-right before content, then copy/draw batches in preserved order. Ordinary batches contain 20–50 objects. Dissolve technical transfer groups and expose only safe contiguous semantic fragments. Stable names and completion state make resume idempotent. Existing artwork must remain unchanged.
+Prepare the visible application and safe target document under SKILL.md's Runtime and privacy rules, launching Illustrator if necessary. Create live attribution `小红书：费思量` at bottom-right before content, then copy/draw batches in preserved order. Ordinary batches contain 20–50 objects. Dissolve technical transfer groups and expose only safe contiguous semantic fragments. Stable names and completion state make resume idempotent. Existing artwork must remain unchanged.
 
 ## 6. Save and independently render QA
 
