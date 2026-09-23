@@ -4,11 +4,38 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from pathlib import Path
 
 
 SUPPORTED_SCHEMA_VERSIONS = {"1.0", "2.0"}
 COORDINATE_SPACES = {"pixel", "normalized"}
+
+
+def review_signature(item: dict) -> str:
+    """Bind approval to the reviewed content AND its geometry/style, not a checkbox."""
+    return hashlib.sha256(json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+
+
+def validate_ocr_review(manifest: dict) -> None:
+    if not manifest.get('ocr_review_required'):
+        return
+    candidates=manifest.get('ocr_candidates')
+    if not isinstance(candidates,list):raise ValueError('OCR review requires retained candidates')
+    elements={item['id']:item for item in manifest['text_elements']}
+    seen=set()
+    for candidate in candidates:
+        key=candidate.get('id')
+        if not key or key in seen:raise ValueError('OCR candidate IDs must be unique')
+        seen.add(key)
+        if candidate.get('reviewed') is not True:raise ValueError(f'Unreviewed OCR candidate: {key}')
+        if candidate.get('disposition')=='non_text':
+            if key in elements or not str(candidate.get('reason','')).strip():raise ValueError(f'Non-text exclusion needs a reason and no live text: {key}')
+        elif candidate.get('disposition')=='text':
+            item=elements.get(key)
+            if item is None or not item.get('content','').strip():raise ValueError(f'OCR text silently omitted: {key}')
+            if candidate.get('review_signature')!=review_signature(item):raise ValueError(f'OCR approval is missing or stale: {key}')
+        else:raise ValueError(f'Unresolved OCR candidate: {key}')
 
 
 def normalize_text_manifest(manifest: object) -> dict:
@@ -40,6 +67,7 @@ def normalize_text_manifest(manifest: object) -> dict:
 
         if "font_size_space" in item and str(item["font_size_space"]) not in COORDINATE_SPACES:
             raise ValueError(f"unsupported font_size_space for {item_id}: {item['font_size_space']}")
+    validate_ocr_review(normalized)
     return normalized
 
 

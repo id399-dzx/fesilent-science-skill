@@ -11,6 +11,11 @@ param(
     [string]$PreviewPath,
     [string]$ReportPath,
     [string]$ValidationReportPath,
+    [ValidateSet('color-regions', 'vtracer')]
+    [string]$Engine = 'color-regions',
+    [ValidateSet('detail', 'balanced', 'line-art')]
+    [string]$TracePreset = 'detail',
+    [switch]$GraphicsOnly,
 
     [ValidateRange(2, 64)]
     [int]$Colors = 16,
@@ -35,6 +40,10 @@ $ReportPath = [IO.Path]::GetFullPath($ReportPath)
 $ValidationReportPath = [IO.Path]::GetFullPath($ValidationReportPath)
 
 $vectorizer = Join-Path $PSScriptRoot 'vectorize_local.py'
+if ($Engine -eq 'vtracer') {
+    if (-not $GraphicsOnly) { throw 'VTracer requires reviewed, text-free canonical graphics; pass -GraphicsOnly after preparation.' }
+    $vectorizer = Join-Path $PSScriptRoot 'vectorize_vtracer.py'
+}
 $validator = Join-Path $PSScriptRoot 'validate_vector_svg.py'
 $pythonResolver = Join-Path $PSScriptRoot 'resolve-python.ps1'
 foreach ($required in @($vectorizer, $validator, $pythonResolver)) {
@@ -46,12 +55,22 @@ $pythonRuntime = Resolve-FesilentPython
 
 $temporarySvg = "$outputPath.local.$PID.tmp.svg"
 try {
-    Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $vectorizer, $inputPath, '--output-svg', $temporarySvg, '--preview', $PreviewPath, '--report', $ReportPath, '--colors', $Colors, '--min-area', $MinArea, '--simplify', $Simplify) | Out-Null
+    $traceArguments = @('-X', 'utf8', $vectorizer, $inputPath, '--output-svg', $temporarySvg, '--preview', $PreviewPath, '--report', $ReportPath)
+    if ($Engine -eq 'vtracer') { $traceArguments += @('--preset', $TracePreset, '--graphics-only') }
+    else { $traceArguments += @('--colors', $Colors, '--min-area', $MinArea, '--simplify', $Simplify) }
+    Invoke-FesilentPython -Runtime $pythonRuntime -Arguments $traceArguments | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Local vectorization failed.' }
 
     Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $validator, '--svg', $temporarySvg, '--report', $ValidationReportPath) | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Local vector output failed true-vector validation.' }
     Move-Item -LiteralPath $temporarySvg -Destination $outputPath -Force
+    # Reports refer to the durable artifact, not the removed staging filename.
+    $traceReport = Get-Content -LiteralPath $ReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $traceReport.output_svg = $outputPath
+    [IO.File]::WriteAllText($ReportPath, ($traceReport | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    $validationReport = Get-Content -LiteralPath $ValidationReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $validationReport.file = $outputPath
+    [IO.File]::WriteAllText($ValidationReportPath, ($validationReport | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
 }
 finally {
     if (Test-Path -LiteralPath $temporarySvg -PathType Leaf) { Remove-Item -LiteralPath $temporarySvg -Force }
@@ -60,6 +79,7 @@ finally {
 [ordered]@{
     ok = $true
     provider = 'local'
+    engine = $Engine
     network_used = $false
     output_svg = $outputPath
     preview = $PreviewPath

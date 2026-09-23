@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from text_manifest_contract import normalize_text_manifest
+from text_manifest_contract import normalize_text_manifest, review_signature
 
 SUBSCRIPT_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎", "0123456789+-=()")
 SUPERSCRIPT_MAP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾", "0123456789+-=()")
@@ -418,6 +418,11 @@ def main() -> int:
     canonical_image, canonical = load_canonical(source_path)
     canonical_rgba = np.asarray(canonical_image, dtype=np.uint8)
     manifest, manifest_hash = load_manifest(args.text_manifest.resolve() if args.text_manifest else None)
+    if manifest.get('ocr_source'):
+        evidence=manifest['ocr_source']
+        same_source = evidence.get('canonical_pixel_sha256') == canonical['canonical_pixel_sha256'] if evidence.get('canonical_pixel_sha256') else evidence.get('sha256') == canonical['source_sha256']
+        if not same_source or (evidence.get('width'),evidence.get('height')) != canonical_image.size:
+            raise ValueError('OCR candidates belong to a different source or canvas')
     core_mask, mask, mask_report = build_text_mask(manifest, canonical_image.width, canonical_image.height)
     mask, refinement_report = refine_mask_with_nearby_glyphs(canonical_rgba, mask, mask_report["elements"])
     mask_report["nearby_glyph_refinement"] = refinement_report
@@ -456,6 +461,13 @@ def main() -> int:
     knockout["nearby_glyph_refinement"] = refinement_report
     knockout_report_path.write_text(json.dumps(knockout, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     normalized_manifest = expand_scientific_runs(manifest)
+    # Retain the approval provenance across deterministic Unicode/run conversion.
+    if normalized_manifest.get('ocr_review_required'):
+        expanded={item['id']:item for item in normalized_manifest['text_elements']}
+        for candidate in normalized_manifest['ocr_candidates']:
+            if candidate.get('disposition') == 'text':
+                candidate['before_scientific_run_expansion_signature']=candidate['review_signature']
+                candidate['review_signature']=review_signature(expanded[candidate['id']])
     normalized_manifest["source_sha256"] = canonical["source_sha256"]
     normalized_manifest["canonical_pixel_sha256"] = canonical["canonical_pixel_sha256"]
     normalized_manifest["source_manifest_sha256"] = manifest_hash

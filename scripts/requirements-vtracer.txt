@@ -1,0 +1,2 @@
+# Optional graphics backend; base requirements remain unchanged.
+vtracer==0.6.12

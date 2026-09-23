@@ -14,6 +14,10 @@ param(
     [string]$MaterialPlan = '',
     [ValidateSet('auto', 'flat-science', 'reference-fidelity', 'native-illustrator')]
     [string]$Mode = 'auto',
+    [ValidateSet('color-regions', 'vtracer')]
+    [string]$FlatEngine = 'color-regions',
+    [ValidateSet('detail', 'balanced', 'line-art')]
+    [string]$TracePreset = 'detail',
     [ValidateSet('center', 'top-center', 'left-center', 'bottom-center', 'bottom-right', 'top-right', 'bottom-left', 'top-left')]
     [string]$Placement = 'center',
     [ValidateRange(0.01, 1.0)]
@@ -41,6 +45,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($FlatEngine -eq 'vtracer' -and ($Mode -ne 'flat-science' -or $EnableHybrid)) {
+    throw 'Select -Mode flat-science without -EnableHybrid for the explicit VTracer candidate route.'
+}
 $pythonResolver = Join-Path $PSScriptRoot 'resolve-python.ps1'
 if (-not (Test-Path -LiteralPath $pythonResolver -PathType Leaf)) { throw "Missing required runtime file: $pythonResolver" }
 . $pythonResolver
@@ -126,6 +133,7 @@ try {
     $jobLedgerPath = Join-Path $jobRoot "$baseName-artifact-ledger.json"
     $resultPath = Join-Path $jobRoot "$baseName-result.json"
     $contractRequestedMode = if ($EnableHybrid) { "$Mode+hybrid" } elseif (-not [string]::IsNullOrWhiteSpace($nativeScenePath)) { "$Mode+native-illustrator" } else { $Mode }
+    if ($FlatEngine -eq 'vtracer') { $contractRequestedMode += "+vtracer:$TracePreset" }
     if ($materialPlanPath) {
         $contractRequestedMode += '+material-' + (Get-FileHash -LiteralPath $materialPlanPath -Algorithm SHA256).Hash + '-producer-' + (Get-FileHash -LiteralPath $nativeScenePath -Algorithm SHA256).Hash
     }
@@ -403,7 +411,7 @@ $targetPreview = Join-Path $jobRoot "$baseName-target-preview.png"
 $cleanedPreview = Join-Path $jobRoot "$baseName-cleaned-preview.png"
 $vectorReport = Join-Path $jobRoot "$baseName-vector-report.json"
 $vectorValidation = Join-Path $jobRoot "$baseName-vector-validation.json"
-& $vectorizer -InputImage $cleanedPng -OutputSvg $rawSvg -PreviewPath $cleanedPreview -ReportPath $vectorReport -ValidationReportPath $vectorValidation -Colors $Colors -MinArea $MinArea -Simplify $Simplify | Out-Null
+& $vectorizer -InputImage $cleanedPng -OutputSvg $rawSvg -PreviewPath $cleanedPreview -ReportPath $vectorReport -ValidationReportPath $vectorValidation -Colors $Colors -MinArea $MinArea -Simplify $Simplify -Engine $FlatEngine -TracePreset $TracePreset -GraphicsOnly | Out-Null
 Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @('-X', 'utf8', $textMerger, '--input-svg', $rawSvg, '--text-manifest', $canonicalTextManifest, '--output-svg', $outputSvg) | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Live-text merge failed.' }
     $flatArguments = @{

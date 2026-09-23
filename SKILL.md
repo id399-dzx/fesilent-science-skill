@@ -60,6 +60,10 @@ An explicit request to draw like a human (outline, structural lines, then fill) 
 
 Always build `channel-plan.json` after global routing. A unanimous non-text plan may refine `auto`. If flat and fidelity channels coexist, use global fidelity by default. Enable `hybrid-overlay` only when explicitly requested and when every body object has an explicit renderer, numeric paint order, and exact mask or approved bbox mask; all flat/native objects must paint above all fidelity objects.
 
+### Source-driven fidelity candidates
+
+When small contours or scientific labels are lost, read [source-driven-tracing.md](references/source-driven-tracing.md). The optional VTracer backend integrates through `run_from_image.ps1 -Mode flat-science -FlatEngine vtracer -TracePreset detail`; retain other modes and compare actual candidate renders before choosing. Before any tracing-engine or preset switch, use `compare_trace_candidates.py --baseline current` with explicit critical edge regions; a rejected candidate must not replace the current output, and an eligible candidate still needs visual/scientific review. Import OCR candidates without discarding Unicode or low-confidence records, then review them through the shared manifest contract. For revisions, retain the delivered document and patch only affected semantic objects using the existing editor and regional QA.
+
 ### flat-science
 
 Use `vectorize_local.py`, restore live text in the Master SVG, parse once with `prepare_geometry_cache.py`, and play 20–50 consecutive atoms per ordinary batch through one Illustrator connection. Freeze the target artboard index, rectangle, scale, and origin before the first batch; resume must reuse them and fail if the artboard changed. This mode supports solid fills/strokes and ordinary path opacity. It is not a high-fidelity watercolor renderer.
