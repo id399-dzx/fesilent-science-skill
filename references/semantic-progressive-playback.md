@@ -7,18 +7,19 @@ reconstructed faithfully. Do not copy unlicensed third-party implementations.
 
 ## Authored paths: integrated semantic stages
 
-`compile_native_illustrator_scene.py` uses `semantic_playback.py` to schedule each
-semantic subject, respecting object dependencies before final styling. It reveals
-closed contours and then applies the final style to the SAME native path. Open
-structural lines, base fills, material patches and details have distinct roles.
+`compile_native_illustrator_scene.py` uses `semantic_playback.py` to reveal closed
+contours and open structural lines first, by semantic subject. After the line
+stage, final colors and materials are restored to the SAME native paths. Final
+styles respect object dependencies. Live text appears after artwork and grouping.
 Final paths are first materialized hidden and put in their immutable paint order.
 Presentation order never rearranges them or forces unsafe physical grouping.
 
 `validate_native_playback.py` runs before the native runner connects to Illustrator.
 It verifies the scene hash, exact semantic/dependency style schedule, unique action
 IDs and paint-order initialization. Resume additionally binds both the playback-plan
-file hash and text-manifest file hash. Recompile legacy plans and start fresh jobs
-after upgrading; preserve existing attempts. Existing grouping/edit QA remains.
+file hash and text-manifest file hash. Previously compiled semantic-object plans
+still validate with their original schedule. Compile a new plan for the new
+presentation, and start a fresh job if the plan or runtime hash changed.
 
 ## Existing SVG / AI cache: experimental transfer adapter
 

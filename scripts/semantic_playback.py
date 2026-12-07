@@ -9,15 +9,17 @@ ROLE_STAGE = {
 }
 
 
-def visible_actions(objects):
-    """Stable dependency-first traversal; interleaving never changes physical z-order.
-
-    Per-object actions are bounded units for observable playback and recovery.
-    Cycles are rejected by the compiler before this function is called.
-    """
+def visible_actions(objects, *, legacy=False):
+    """Show structure first, then style in dependency order without restacking."""
     by_id = {o['id']: o for o in objects}
     owners = list(dict.fromkeys(o['semantic_id'] for o in objects))
     visited, actions = set(), []
+
+    def contour(o):
+        common = dict(object_ids=[o['id']], semantic_id=o['semantic_id'], role=o['role'])
+        actions.append(dict(id='contour-' + o['id'], action='reveal-contours',
+                            draft_style={'stroke': {'type': 'solid', 'color': '#B7AFC1',
+                                         'width': .7, 'opacity': .58}, 'fill': {'type': 'none'}}, **common))
 
     def emit(o):
         if o['id'] in visited:
@@ -26,12 +28,19 @@ def visible_actions(objects):
             emit(by_id[dep])
         visited.add(o['id'])
         common = dict(object_ids=[o['id']], semantic_id=o['semantic_id'], role=o['role'])
-        if o['closed']:
-            actions.append(dict(id='contour-' + o['id'], action='reveal-contours',
-                                draft_style={'stroke': {'type': 'solid', 'color': '#B7AFC1',
-                                             'width': .7, 'opacity': .58}, 'fill': {'type': 'none'}}, **common))
+        if legacy and o['closed']:
+            contour(o)
         actions.append(dict(id='style-' + o['id'], action='apply-final-style', **common))
 
+    if not legacy:
+        # Complete the line drawing before applying final styles. Stroke-only
+        # paths use the same temporary appearance so their final dependencies
+        # can still be scheduled normally.
+        owner_position = {owner: i for i, owner in enumerate(owners)}
+        for o in sorted(objects, key=lambda v: (owner_position[v['semantic_id']],
+                                                 not v['closed'], v['paint_order'])):
+            if ROLE_STAGE[o['role']] <= 1 or o['closed'] or o['role'] in {'connector', 'arrow'}:
+                contour(o)
     for owner in owners:
         for o in sorted((v for v in objects if v['semantic_id'] == owner),
                         key=lambda v: (ROLE_STAGE[v['role']], v['paint_order'])):

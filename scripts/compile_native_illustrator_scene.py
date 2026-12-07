@@ -18,6 +18,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 from semantic_playback import visible_actions
+from semantic_occlusion import resolve_order
 
 
 SCHEMA = "illustrator-semantic-paths-1.0"
@@ -38,6 +39,8 @@ SAFE_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_.:-]*$")
 
 
 def reject_unknown(raw, allowed, label):
+    if not isinstance(raw, dict):
+        raise ValueError(f"{label} must be an object")
     unknown = set(raw) - set(allowed)
     if unknown:
         raise ValueError(f"{label}: unknown fields {sorted(unknown)}")
@@ -417,6 +420,18 @@ def compile_document(producer: dict[str, Any], producer_path: Path, text_manifes
     if coordinate.get("unit", "pixel") not in {"pixel", "px"}:
         raise ValueError("native Illustrator scenes use canonical pixel coordinates")
     raw_objects = producer.get("objects")
+    projected = []
+    if "projection" in producer:
+        from project_semantic_solids import project_solids
+        if not isinstance(raw_objects, list):
+            raise ValueError("projection requires an objects array (which may be empty)")
+        projected = project_solids(producer["projection"], validate_id=require_id,
+                                   validate_color=normalize_color, strict=reject_unknown)
+        solid_ids = {item["semantic_id"] for item in projected}
+        if any(isinstance(item, dict) and any(item.get(key) in solid_ids for key in ("id", "semantic_id")
+                                             if isinstance(item.get(key), str)) for item in raw_objects):
+            raise ValueError("Projected solids require unique semantic IDs")
+        raw_objects = raw_objects + projected
     if not isinstance(raw_objects, list) or not raw_objects:
         raise ValueError("objects must be a non-empty array")
     objects = [normalize_object(raw, index) for index, raw in enumerate(raw_objects)]
@@ -424,10 +439,8 @@ def compile_document(producer: dict[str, Any], producer_path: Path, text_manifes
     paint_orders = [item["paint_order"] for item in objects]
     if len(set(paint_orders)) != len(paint_orders):
         raise ValueError("paint_order values must be unique")
-    ordered = sorted(objects, key=lambda item: item["paint_order"])
-    z_order = [item["id"] for item in ordered]
     transients = normalize_transients(producer.get("transient_objects"))
-    if set(item["id"] for item in transients) & set(z_order):
+    if set(item["id"] for item in transients) & {item["id"] for item in objects}:
         raise ValueError("transient ids must not collide with final object ids")
     text_elements = text_manifest.get("text_elements")
     if not isinstance(text_elements, list):
@@ -435,7 +448,18 @@ def compile_document(producer: dict[str, Any], producer_path: Path, text_manifes
     text_orders = [float(element["paint_order"]) for element in text_elements if element.get("paint_order") is not None]
     if len(set(text_orders)) != len(text_orders) or set(text_orders) & {float(value) for value in paint_orders}:
         raise ValueError("path and live-text paint_order values must be globally unique when specified")
+    objects, occlusions = resolve_order(objects, producer.get("occlusions", []), text_orders)
+    ordered = sorted(objects, key=lambda item: item["paint_order"])
+    z_order = [item["id"] for item in ordered]
     groups = physical_groups(objects, text_elements)
+    if projected:
+        for group in groups:
+            expected = [item["id"] for item in projected if item["semantic_id"] == group["semantic_id"]]
+            if expected and (group["member_ids"] != expected or not group["paint_order_contiguous"]
+                             or group["live_text_interleaves"]):
+                raise ValueError("A solid requires intact face order; use whole-solid occlusion constraints")
+    for item in ordered:
+        item["object_hash"] = canonical_hash({key: value for key, value in item.items() if key != "object_hash"})
 
     scene = {
         "schema_version": SCENE_SCHEMA,
@@ -453,6 +477,8 @@ def compile_document(producer: dict[str, Any], producer_path: Path, text_manifes
             "powerpoint_runtime": False,
         },
     }
+    if occlusions:
+        scene["occlusions"] = occlusions
     scene["scene_hash"] = canonical_hash({key: value for key, value in scene.items() if key != "scene_hash"})
     scene_path = output_dir / "illustrator-scene.json"
     atomic_write(scene_path, scene)
@@ -475,7 +501,7 @@ def compile_document(producer: dict[str, Any], producer_path: Path, text_manifes
         "schema_version": PLAN_SCHEMA,
         "plan_id": f"{scene['scene_id']}-native-illustrator",
         "backend": "adobe-illustrator-pathitem",
-        "presentation": "semantic-object-stages",
+        "presentation": "structure-before-material",
         "scene_hash": scene["scene_hash"],
         "transient_objects": transients,
         "actions": actions,

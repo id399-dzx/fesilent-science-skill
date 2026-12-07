@@ -11,6 +11,25 @@ def pixels(path):
         a=im.convert('RGBA'); b=Image.new('RGBA',a.size,'white');b.alpha_composite(a)
         return np.asarray(b,dtype=np.int16)
 
+def check_probes(probes, baseline, edited):
+    results = []
+    h, w = baseline.shape[:2]
+    for probe in probes:
+        x, y = probe['point']
+        if type(x) is not int or type(y) is not int or not (0 <= x < w and 0 <= y < h):
+            raise ValueError('Probe point must be an integer pixel inside the canonical canvas')
+        tolerance = probe.get('tolerance', 3)
+        if type(tolerance) is not int or not 0 <= tolerance <= 255:
+            raise ValueError('Probe tolerance must be an integer in 0..255')
+        for phase, image in (('baseline', baseline), ('edited', edited)):
+            expected = probe[phase]
+            if len(expected) != 3 or any(type(v) is not int or not 0 <= v <= 255 for v in expected):
+                raise ValueError('Probe colors must be three integer RGB channels')
+            observed = image[y, x, :3].tolist()
+            passed = max(abs(a - b) for a, b in zip(observed, expected)) <= tolerance
+            results.append(dict(point=[x, y], phase=phase, expected=expected, observed=observed, passed=passed))
+    return results
+
 def validate(scene,cases,root):
     base=pixels(root/'baseline.png');objects={o['id']:o for o in scene['objects']}
     for case in cases['cases']:
@@ -43,10 +62,11 @@ def validate(scene,cases,root):
             shifted=cv2.warpAffine(footprint,np.float32([[1,0,dx],[0,1,dy]]),(w,h),flags=cv2.INTER_NEAREST)
             region=(footprint>0)|(shifted>0);region_source='reviewed-mask-with-stroke-AA-margin'
         total=int(changed.sum());outside=int((changed & ~region).sum())
+        probes=check_probes(case.get('probes', []), base, edited)
         reports.append(dict(id=case['id'],object_id=case['object_id'],kind=case['kind'],
                             expected_region=[x0,y0,x1-x0,y1-y0],changed_pixels=total,outside_pixels=outside,
-                            region_source=region_source,
-                            status='PASS' if total>0 and outside==0 else 'FAIL'))
+                            region_source=region_source, probes=probes,
+                            status='PASS' if total>0 and outside==0 and all(p['passed'] for p in probes) else 'FAIL'))
     # A locality pass alone permits a duplicate baked into the old location.
     # Compare moved old-position pixels to the explicitly paired hide export.
     ghosts=[]

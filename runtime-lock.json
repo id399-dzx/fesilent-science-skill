@@ -1,5 +1,5 @@
 {
-  "release": "3.5.1-local-preview",
+  "release": "3.6.0-local-preview",
   "platform": {
     "os": "Windows 10 or 11 x64",
     "powershell": ">=5.1",

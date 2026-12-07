@@ -145,7 +145,9 @@
   }
   function collectPageItems(container, output) {
     for (var ci = 0; ci < container.pageItems.length; ci += 1) {
-      var child = container.pageItems[ci]; output.push(child);
+      var child = container.pageItems[ci];
+      if (child.parent.name !== container.name) continue;
+      output.push(child);
       if (child.typename === 'GroupItem') collectPageItems(child, output);
     }
     return output;
@@ -498,9 +500,50 @@
         if (allItems[index].typename === 'RasterItem' || allItems[index].typename === 'PlacedItem' || allItems[index].typename === 'PluginItem') rasterCount += 1;
       } catch (ignoredAuditItem) {}
     }
+    var occlusionErrors = [];
+    var unexpectedPaths = [], nativeCounts = {}, expectedPaths = {};
+    for (index = 0; index < scene.objects.length; index += 1)
+      expectedPaths[objectName(scene.objects[index].id)] = true;
+    for (index = 0; index < allItems.length; index += 1) {
+      var nativeItem = allItems[index];
+      if (nativeItem.typename !== 'PathItem' && nativeItem.typename !== 'CompoundPathItem') continue;
+      if (nativeItem.parent.typename === 'CompoundPathItem') continue;
+      var nativeName = String(nativeItem.name);
+      nativeCounts[nativeName] = (nativeCounts[nativeName] || 0) + 1;
+      if (!expectedPaths[nativeName] || nativeCounts[nativeName] > 1) unexpectedPaths.push(nativeName);
+    }
+    function ancestry(pathId) {
+      var node = findNamedPageItem(root, objectName(pathId)), parents = [];
+      while (node && node.name !== root.name) { parents.unshift(node); node = node.parent; }
+      return node ? parents : [];
+    }
+    function isBehind(backId, frontId) {
+      var back = ancestry(backId), front = ancestry(frontId), i = 0;
+      while (i < back.length && i < front.length && back[i].name === front[i].name) i += 1;
+      if (i >= back.length || i >= front.length) return false;
+      var siblings = back[i].parent.pageItems;
+      for (var j = 0; j < siblings.length; j += 1) {
+        if (siblings[j].name === front[i].name) return true;
+        if (siblings[j].name === back[i].name) return false;
+      }
+      return false;
+    }
+    var relations = scene.occlusions || [];
+    for (index = 0; index < relations.length; index += 1) {
+      var relation = relations[index];
+      for (var bi = 0; bi < relation.back_ids.length; bi += 1) {
+        for (var fj = 0; fj < relation.front_ids.length; fj += 1) {
+          if (!isBehind(relation.back_ids[bi], relation.front_ids[fj]))
+            occlusionErrors.push([relation.back_ids[bi], relation.front_ids[fj]]);
+        }
+      }
+    }
     var report = {schema_version: "1.0", status: missing.length || hidden.length || missingText.length || rasterCount || transientCount || attributionCount !== 1 ? "FAIL" : "PASS", scene_id: scene.scene_id, expected_paths: scene.objects.length, missing_paths: missing, hidden_paths: hidden, expected_text_frames: (manifest.text_elements || []).length, missing_text_frames: missingText, unexpected_raster_nodes: rasterCount, remaining_transient_objects: transientCount, attribution_count: attributionCount, powerpoint_runtime: false};
     report.geometry_errors = geometryErrors;
-    if (geometryErrors.length) report.status = 'FAIL';
+    report.occlusion_relations_checked = relations.length;
+    report.occlusion_errors = occlusionErrors;
+    report.unexpected_or_duplicate_paths = unexpectedPaths;
+    if (geometryErrors.length || occlusionErrors.length || unexpectedPaths.length) report.status = 'FAIL';
     if (config.auditReportPath) writeText(config.auditReportPath, jsonStringify(report));
     if (report.status !== "PASS") fail("Native Illustrator audit failed");
     return report;
@@ -528,13 +571,15 @@
       return "OK|saved=" + config.outputAiPath;
     }
     if (config.operation === "qa-export") {
-      var original = app.documents.length ? app.activeDocument : null, qa = null;
+      var original = app.documents.length ? app.activeDocument : null, qa = null, saved = null;
       try {
-        qa = app.documents.add(DocumentColorSpace.RGB, Number(scene.coordinate_system.width), Number(scene.coordinate_system.height));
         // Audit actual target artwork, not a fresh rendering of its recipe.
-        var targetDoc = findDocument(config.targetDocumentName);
+        if (config.savedCopyPath) saved = app.open(new File(config.savedCopyPath));
+        var targetDoc = saved || findDocument(config.targetDocumentName);
         var targetRoot = findNamedGroup(targetDoc, config.rootName);
         if (!targetRoot) fail("Actual target job group missing for QA");
+        if (saved) audit(saved, targetRoot, scene, readJson(config.textManifestPath));
+        qa = app.documents.add(DocumentColorSpace.RGB, Number(scene.coordinate_system.width), Number(scene.coordinate_system.height));
         var bounds = targetRoot.geometricBounds;
         var qaRoot = targetRoot.duplicate(qa.layers[0], ElementPlacement.PLACEATBEGINNING);
         var inverse = 1 / Number(config.transform.scale);
@@ -558,12 +603,12 @@
           } else fail('Unsupported QA edit');
         }
         var png = new ExportOptionsPNG24(); png.antiAliasing = true; png.transparency = true; png.artBoardClipping = true; png.horizontalScale = 100; png.verticalScale = 100;
-        qa.exportFile(new File(config.qaPngPath), ExportType.PNG24, png); qa.close(SaveOptions.DONOTSAVECHANGES); qa = null; if (original) original.activate();
+        qa.exportFile(new File(config.qaPngPath), ExportType.PNG24, png);
         return "OK|qa=" + config.qaPngPath;
-      } catch (qaError) {
+      } finally {
         try { if (qa) qa.close(SaveOptions.DONOTSAVECHANGES); } catch (ignoredClose) {}
+        try { if (saved) saved.close(SaveOptions.DONOTSAVECHANGES); } catch (ignoredSavedClose) {}
         try { if (original) original.activate(); } catch (ignoredActivate) {}
-        throw qaError;
       }
     }
     fail("Unsupported native Illustrator operation: " + config.operation);

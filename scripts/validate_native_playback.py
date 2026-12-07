@@ -9,19 +9,25 @@ def validate(scene, plan):
     actual = canonical_hash({k:v for k,v in scene.items() if k != 'scene_hash'})
     if actual != scene.get('scene_hash') or actual != plan.get('scene_hash'):
         raise ValueError('Scene hash mismatch')
-    if plan.get('presentation') != 'semantic-object-stages':
+    presentation = plan.get('presentation')
+    if presentation not in {'semantic-object-stages','structure-before-material'}:
         raise ValueError('Recompile legacy native plan before semantic playback')
     validate_dependencies(scene['objects'])
     ids=[a['id'] for a in plan['actions']]
     if len(ids)!=len(set(ids)):
         raise ValueError('Duplicate action IDs')
-    expected=visible_actions(scene['objects'])
+    expected=visible_actions(scene['objects'], legacy=presentation == 'semantic-object-stages')
     observed=[a for a in plan['actions'] if a['action'] in {'apply-final-style','reveal-contours'}]
     if observed != expected:
         raise ValueError('Visible schedule differs from canonical semantic/dependency plan')
     z=scene['z_order_back_to_front']
     if z != [o['id'] for o in sorted(scene['objects'], key=lambda o:o['paint_order'])]:
         raise ValueError('Final paint order mismatch')
+    positions = {ident: index for index, ident in enumerate(z)}
+    for relation in scene.get('occlusions', []):
+        if any(positions[back] >= positions[front]
+               for back in relation['back_ids'] for front in relation['front_ids']):
+            raise ValueError('Final paint order violates an occlusion relation')
     actions=plan['actions']
     allowed={'create-transient','materialize-hidden','establish-paint-order','reveal-contours',
              'apply-final-style','remove-transient','group-safe-contiguous','restore-live-text','audit'}

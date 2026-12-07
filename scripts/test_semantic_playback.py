@@ -76,6 +76,24 @@ class SemanticPlaybackTests(unittest.TestCase):
         styles=[a['object_ids'][0] for a in visible_actions(objects) if a['action']=='apply-final-style']
         self.assertLess(styles.index('mouse.eye'),styles.index('mouse.body'))
 
+    def test_all_structure_is_visible_before_filling(self):
+        objects = [normalize_object(o, i) for i, o in enumerate(producer()['objects'])]
+        actions = visible_actions(objects)
+        first_fill = next(i for i, a in enumerate(actions) if a['action']=='apply-final-style')
+        self.assertEqual({a['object_ids'][0] for a in actions[:first_fill]},
+                         {'mouse.body', 'mouse.tail', 'mouse.eye', 'mouse.shadow'})
+        self.assertTrue(all(a['action']=='apply-final-style' for a in actions[first_fill:]))
+
+    def test_existing_plan_keeps_its_original_schedule(self):
+        with tempfile.TemporaryDirectory() as td:
+            files = compile_document(producer(), Path(td)/'producer.json', {'text_elements':[]}, Path(td))
+            scene, plan = read_json(Path(files['scene'])), read_json(Path(files['plan']))
+        start = next(i for i, a in enumerate(plan['actions']) if a['action']=='reveal-contours')
+        stop = next(i for i, a in enumerate(plan['actions']) if a['action']=='remove-transient')
+        plan['presentation'] = 'semantic-object-stages'
+        plan['actions'][start:stop] = visible_actions(scene['objects'], legacy=True)
+        self.assertEqual(validate(scene, plan)['status'], 'PASS')
+
     def test_contract_rejects_typos_and_coercion(self):
         for key,value in [('opactiy',.5),('closed','false'),('paint_order',1.5),('blend_mode','typo')]:
             o=copy.deepcopy(producer()['objects'][0]);o[key]=value

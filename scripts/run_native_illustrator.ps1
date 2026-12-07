@@ -181,6 +181,20 @@ try {
     if (-not $saveResponse.StartsWith('OK|')) { throw "Native Illustrator save failed: $saveResponse" }
     $state.target_document_name = [IO.Path]::GetFileName($outputAiPath)
     Write-AtomicJson $statePath $state
+    $reopenQaReport = $null
+    if ($sceneDocument.occlusions -or @($sceneDocument.objects | Where-Object { $_.provenance.method -eq 'parametric-projection' }).Count -gt 0) {
+        # Reopen a uniquely named copy so an open user document is never closed or edited.
+        $savedCopy = Join-Path $workPath ('reopen-' + [Guid]::NewGuid().ToString('N') + '.ai')
+        Copy-Item -LiteralPath $outputAiPath -Destination $savedCopy
+        $qaConfig.savedCopyPath = $savedCopy
+        $qaConfig.auditReportPath = Join-Path $workPath 'reopened-native-audit.json'
+        $qaConfig.qaPngPath = Join-Path $workPath 'reopened.png'
+        $reopened = Invoke-NativeRuntime $illustrator $qaConfig
+        if (-not $reopened.StartsWith('OK|')) { throw "Native Illustrator saved copy audit failed: $reopened" }
+        $reopenQaReport = Join-Path $workPath 'reopen-visual-invariant.json'
+        Invoke-FesilentPython -Runtime $pythonRuntime -Arguments @((Join-Path $PSScriptRoot 'assert_render_equal.py'), '--before', $qaPngPath, '--after', $qaConfig.qaPngPath, '--report', $reopenQaReport) | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Saving and reopening changed the canonical rendering.' }
+    }
     $editQaStatus = 'NOT_RUN'
     if (-not [string]::IsNullOrWhiteSpace($EditCases)) {
         & (Join-Path $PSScriptRoot 'test-native-illustrator-edits.ps1') -Scene $scenePath -PlaybackPlan $planPath -TextManifest $textManifestPath -PlaybackState $statePath -TargetDocumentName $state.target_document_name -JobId $jobId -EditCases $EditCases -OutputDir (Join-Path $workPath 'edit-qa') | Out-Null
@@ -188,7 +202,7 @@ try {
     }
     if (-not (Test-Path -LiteralPath $outputAiPath -PathType Leaf) -or -not (Test-Path -LiteralPath $qaPngPath -PathType Leaf) -or -not (Test-Path -LiteralPath $auditReportPath -PathType Leaf)) { throw 'Native Illustrator runtime did not produce all required artifacts.' }
     $state.status = 'COMPLETED'; $state.last_error = $null; Write-AtomicJson $statePath $state
-    [ordered]@{ ok = $true; mode = 'native-illustrator'; ai = $outputAiPath; qa_png = $qaPngPath; scene = $scenePath; playback_plan = $planPath; playback_state = $statePath; audit_report = $auditReportPath; edit_qa_status = $editQaStatus; illustrator_window_untouched = $true } | ConvertTo-Json -Compress
+    [ordered]@{ ok = $true; mode = 'native-illustrator'; ai = $outputAiPath; qa_png = $qaPngPath; scene = $scenePath; playback_plan = $planPath; playback_state = $statePath; audit_report = $auditReportPath; edit_qa_status = $editQaStatus; reopen_qa_report = $reopenQaReport; illustrator_window_untouched = $true } | ConvertTo-Json -Compress
 } catch {
     if ($null -ne $state) {
         if ([string]$state.status -ne 'GROUPING_FAILED') { $state.status = 'FAILED' }

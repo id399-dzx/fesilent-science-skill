@@ -59,6 +59,9 @@ not an organelle template to insert into unrelated figures. Source artwork is no
 bundled or uploaded. A subject-only pilot retains the parent canonical canvas and
 declares its evaluation region; it must not claim to reconstruct the whole figure.
 
+For explicit foreground/background constraints and shared-camera solids, read
+[semantic-geometry.md](semantic-geometry.md).
+
 The producer uses `illustrator-semantic-paths-1.0` and canonical top-left pixel coordinates:
 
 ```json
@@ -150,8 +153,8 @@ The plan performs:
 optional transient draft guides
 → hidden final-path materialization
 → final paint-order establishment
-→ semantic subject stages (dependency-aware structural lines, contours,
-  same-path fills, material patches, then details)
+→ semantic outlines and structural lines
+→ dependency-aware same-path fills, material patches and details
 → draft cleanup
 → safe contiguous semantic grouping
 → live-text restoration
@@ -164,7 +167,7 @@ For the semantic scheduler, strict preflight, playback-plan/text hash binding an
 existing SVG/AI cache adapter, read [semantic-progressive-playback.md](semantic-progressive-playback.md).
 Native stages default to 250 ms between actions; explicit `-DelayMs 0` removes the
 presentation pause without changing final geometry. Dependency order takes priority
-over grouping the visible stages by subject. Legacy plans must be recompiled.
+over the role order during final styling. Compile a new plan to use the new presentation.
 
 Runtime updates require a fresh job: resume binds to the JSX hash as well as the
 scene and target transform. A grouping failure cannot be blessed by retrying the

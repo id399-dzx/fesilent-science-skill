@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {
+      "id": "hide_panel",
+      "object_id": "panel",
+      "semantic_id": "panel",
+      "kind": "hide",
+      "probes": [
+        {"point": [195, 115], "baseline": [128, 184, 176], "edited": [50, 82, 122], "tolerance": 4}
+      ]
+    },
+    {
+      "id": "move_panel",
+      "object_id": "panel",
+      "semantic_id": "panel",
+      "kind": "move",
+      "dx": 0,
+      "dy": 70,
+      "probes": [
+        {"point": [195, 115], "baseline": [128, 184, 176], "edited": [50, 82, 122], "tolerance": 4}
+      ]
+    }
+  ]
+}

@@ -47,6 +47,7 @@ $requiredFiles = @(
     'run_from_image.ps1', 'resolve-illustrator.ps1', 'requirements.txt',
     'compile_native_illustrator_scene.py', 'run_native_illustrator.ps1', 'native_illustrator_runtime.jsx', 'test_native_illustrator_compiler.py',
     'semantic_playback.py', 'validate_native_playback.py', 'prepare_vector_cache.py', 'vector_cache_runtime.jsx', 'run_vector_cache.ps1', 'test_semantic_playback.py',
+    'semantic_occlusion.py', 'project_semantic_solids.py',
     'cache_style_stages.jsx', 'test_cache_style_stages.js',
     'produce_semantic_landmarks.py', 'test_semantic_landmarks.py', 'assert_render_equal.py',
     'produce_image_object.py', 'run_image_object.ps1', 'verify_image_object_reopen.ps1', 'assess_image_object.py', 'test_image_object.py',

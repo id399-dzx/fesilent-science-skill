@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.6.0-local-preview — 2026-12-07
+
+- Stage authored outlines and structural lines before dependency-ordered final styling on the same Illustrator paths.
+- Compile reviewed occlusion relationships, whole cuboids and straight or planar curved arrows into native scene paths. Audit Illustrator stacking, verify saved copies, and support targeted RGB probes during hide/move checks.
+- Local validation passed 75 offline regressions and the native runner dry run. Illustrator 2026 did not expose a usable window, so live drawing, occlusion edit probes, and save/reopen verification remain pending.
+
 ## 3.5.1-local-preview — 2026-09-09
 
 - Cache playback now schedules eligible SVG contours/structure before restoring final fills on the same native objects; text-containing units appear last. Paint order stays immutable.

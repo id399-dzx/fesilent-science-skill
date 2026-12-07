@@ -1,0 +1,24 @@
+{
+  "schema_version": "illustrator-semantic-paths-1.0",
+  "scene_id": "projected_occlusion",
+  "source": {"kind": "synthetic-regression", "identity": "projected-occlusion"},
+  "coordinate_system": {"unit": "pixel", "width": 400, "height": 250, "origin": "top-left"},
+  "objects": [
+    {
+      "id": "connector.path", "semantic_id": "connector", "role": "connector",
+      "paint_order": 20, "closed": false,
+      "path": [{"cmd": "M", "x": 25, "y": 115}, {"cmd": "L", "x": 370, "y": 115}],
+      "stroke": {"color": "#32527A", "width": 5},
+      "provenance": {"evidence": "Synthetic straight connector is continuous behind the solid."}
+    }
+  ],
+  "projection": {
+    "camera": {"kind": "orthographic", "eye": [5, -9, 8], "target": [0, 0, 0], "center": [195, 122], "scale": 19},
+    "lighting": {"direction": [-0.3, -0.5, 1], "ambient": 0.55},
+    "solids": [
+      {"id": "panel", "kind": "cuboid", "origin": [-3, 0, 0], "axis": [1, 0, 0],
+       "length": 6, "width": 4.2, "thickness": 1.8, "fill": "#88C4BB", "paint_order": 10}
+    ]
+  },
+  "occlusions": [{"back": "connector", "front": "panel", "evidence": "The central span lies behind the block."}]
+}

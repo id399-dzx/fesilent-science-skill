@@ -265,6 +265,10 @@ if ($selectedMode -eq 'native-illustrator') {
     Add-Artifact 'native-illustrator-compile-report' $compileReport 'compile_native_illustrator_scene.py'
     Add-Artifact 'native-illustrator-playback-state' ([string]$nativeResult.playback_state) 'run_native_illustrator.ps1'
     Add-Artifact 'native-illustrator-audit' ([string]$nativeResult.audit_report) 'native_illustrator_runtime.jsx'
+    if ($nativeResult.reopen_qa_report) {
+        Add-Artifact 'native-reopen-visual-invariant' ([string]$nativeResult.reopen_qa_report) 'assert_render_equal.py'
+        Add-Artifact 'native-reopened-audit' (Join-Path $nativePlaybackRoot 'reopened-native-audit.json') 'native_illustrator_runtime.jsx'
+    }
     if ([string]$nativeResult.edit_qa_status -eq 'PASS') {
         Add-Artifact 'native-edit-cases' (Resolve-Path -LiteralPath $NativeEditCases).Path 'reviewed-semantic-edit-cases'
         Add-Artifact 'native-edit-qa' (Join-Path $nativePlaybackRoot 'edit-qa/native-edit-qa.json') 'test-native-illustrator-edits.ps1'
